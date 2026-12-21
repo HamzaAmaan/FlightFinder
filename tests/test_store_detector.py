@@ -1,0 +1,98 @@
+from datetime import timedelta
+
+from conftest import NOW, make_offer
+
+from flightfinder.config import Detection
+from flightfinder.detector import detect, evaluate, reprice
+from flightfinder.store import RouteStats, Store
+
+
+def seed(store, n=12, price=100.0, dest="MAD"):
+    offers = [make_offer(dest=dest, price=price + i, days_out=20 + i) for i in range(n)]
+    store.record_offers(offers, NOW - timedelta(days=1))
+    return offers
+
+
+def test_record_dedupes_unchanged_and_median():
+    s = Store()
+    offers = seed(s)
+    assert s.record_offers(offers, NOW - timedelta(days=1, minutes=-5)) == 0  # unchanged within 12h
+    assert s.record_offers(offers, NOW + timedelta(days=1)) == len(offers)  # unchanged but old
+    stats = s.route_stats(NOW + timedelta(days=1), 60)[("MAN", "MAD")]
+    assert stats.samples == 12 and stats.median_pp == 105.5  # one latest value per trip
+
+
+def test_stats_use_latest_price_and_window():
+    s = Store()
+    o = make_offer(price=100)
+    s.record_offers([o], NOW - timedelta(days=90))
+    assert s.route_stats(NOW, 60) == {}
+    s.record_offers([make_offer(price=100)], NOW - timedelta(days=2))
+    s.record_offers([make_offer(price=50)], NOW - timedelta(days=1))
+    assert s.route_stats(NOW, 60)[("MAN", "MAD")].median_pp == 50
+
+
+def test_prune_and_meta():
+    s = Store()
+    s.record_offers([make_offer()], NOW - timedelta(days=200))
+    assert s.prune(NOW, 120) == 1
+    assert s.get_meta("x") is None
+    s.set_meta("x", "1")
+    s.set_meta("x", "2")
+    assert s.get_meta("x") == "2"
+
+
+def test_alert_dedupe_bookkeeping():
+    s = Store()
+    o = make_offer()
+    assert s.best_alerted_price(o.key) is None
+    s.add_alert(o, "digest", "pending", NOW, {})
+    assert s.best_alerted_price(o.key) == 100
+    assert len(s.pending_alerts()) == 1
+    s.mark_sent([s.pending_alerts()[0]["id"]], NOW)
+    assert s.pending_alerts() == []
+
+
+DET = Detection(ceiling_pp=None, instant_ceiling_pp=None)
+
+
+def test_percentage_rule_and_boundaries():
+    stats = RouteStats(100, 10)
+    assert evaluate(make_offer(price=61), stats, DET) is None  # 39%
+    d = evaluate(make_offer(price=60), stats, DET)  # exactly 40%
+    assert d and not d.instant and round(d.saving_pct) == 40
+    d = evaluate(make_offer(price=40), stats, DET)  # exactly 60%
+    assert d and d.instant
+
+
+def test_cold_start_uses_only_ceilings():
+    cheap = make_offer(price=30)
+    assert evaluate(cheap, RouteStats(100, 9), DET) is None  # not enough samples
+    det = Detection(ceiling_pp=50, instant_ceiling_pp=25)
+    d = evaluate(cheap, None, det)
+    assert d and not d.instant and d.saving_pct is None
+    assert evaluate(make_offer(price=20), None, det).instant
+
+
+def test_route_ceilings_override():
+    det = Detection(ceiling_pp=50, instant_ceiling_pp=None, route_ceilings={"MAD": 200, "MAN-BCN": 10})
+    assert evaluate(make_offer(price=150), None, det)
+    assert evaluate(make_offer(dest="BCN", price=30), None, det) is None
+    assert evaluate(make_offer(dest="ROM", price=45), None, det)
+
+
+def test_detect_dedupes_and_realerts_on_drop():
+    stats = {("MAN", "MAD"): RouteStats(100, 20)}
+    o = make_offer(price=50)
+    assert len(detect([o], stats, DET, lambda k: None)) == 1
+    assert detect([o], stats, DET, lambda k: 55) == []  # drop of only 5 < 10
+    assert len(detect([o], stats, DET, lambda k: 60)) == 1  # drop of 10
+    cheaper = make_offer(price=45)
+    out = detect([o, cheaper], stats, DET, lambda k: None)
+    assert len(out) == 1 and out[0].price_pp == 45  # same trip collapses to cheapest
+
+
+def test_reprice():
+    deal = evaluate(make_offer(price=40), RouteStats(100, 10), DET)
+    assert reprice(deal, 45, DET).price_pp == 45
+    assert reprice(deal, 90, DET) is None

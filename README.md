@@ -1,0 +1,163 @@
+# FlightFinder
+
+A free, configurable tool that scans for cheap and mistake-fare flights from Birmingham, Manchester
+and London for 2 travellers (configurable), and emails you through Gmail. It runs on a GitHub
+Actions schedule, so it costs nothing to host.
+
+```
+GitHub Actions (hourly)
+  -> Travelpayouts cached fares for every origin and month
+  -> filter (dates, nights, stops, destinations)
+  -> detect deals: % below the route's median price, and fixed price ceilings
+  -> verify candidates on Google Flights (fails soft: "not verified")
+  -> dedupe against alerts already sent
+  -> big deals: instant email   |   the rest: one daily digest email
+  -> database saved to a `data` branch for the next run
+```
+
+## How it works, and what it can't do
+
+- **Data source:** the Travelpayouts (Aviasales) Data API returns prices from recent user searches,
+  not live fares. A mistake fare may show up late or not at all. Google Flights (via the unofficial
+  `fast-flights` library) double-checks each candidate before you're alerted.
+- **Prices are per person.** The total for your party is `price x travellers`. Google Flights is
+  queried for one adult so it matches the cached per-person price. Seat availability for 2 isn't
+  checked, so confirm on the booking page.
+- **Cold start:** the "% below usual" rule needs history. A route needs `min_samples` (default 10)
+  distinct trips seen before it applies. Until then only the price ceilings fire. Expect the best
+  results after a few days of running.
+- **The median is built from the cheapest fares each query returns** (sorted by price), so it is a
+  "cheap-end" median. Tune `min_saving_pct` if you get too many or too few alerts.
+- **Mistake fares get cancelled.** Book quickly, but don't pay for non-refundable extras until the
+  airline confirms the ticket.
+- No booking happens automatically. Alerts contain links to Aviasales and Google Flights.
+
+## Setup
+
+### 1. Get a Travelpayouts token (free)
+1. Join the free Travelpayouts affiliate programme at travelpayouts.com.
+2. Copy your API token from your profile (API token section).
+3. Optional: copy your partner "marker" and set `TRAVELPAYOUTS_MARKER` so Aviasales links carry it.
+
+### 2. Create a Gmail app password
+1. Turn on 2-Step Verification for the Gmail account that will **send** alerts
+   (Google Account > Security).
+2. Google Account > Security > 2-Step Verification > **App passwords**. Create one called
+   "FlightFinder". You get 16 characters (spaces are ignored).
+3. Use a dedicated Gmail account if you can. The app password gives SMTP access to that mailbox.
+
+### 3. Run it locally first
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+cp .env.example .env            # fill in the values
+python -m flightfinder check-config
+python scripts/spike.py         # confirms the real API response shapes (see below)
+python -m flightfinder test-notify          # sends a sample alert to ALERT_RECIPIENTS
+python -m flightfinder scan --dry-run       # lists deals, sends and writes nothing
+python -m flightfinder scan --force         # a real run
+python -m flightfinder stats                # tracked routes and medians
+```
+
+> **Verify the API once.** The Travelpayouts parser was built from its published documentation but
+> never run against a live token during development. `scripts/spike.py` calls it once, prints the
+> record shape and saves it to `tests/fixtures/live_prices_for_dates.json`. If a field name differs
+> from `flightfinder/providers/travelpayouts.py::parse_item`, adjust it there.
+> Also check the printed rate-limit headers against the number of calls per scan
+> (`len(origins) x (months_ahead + 1)`, 80 with the defaults).
+
+### 4. Deploy on GitHub Actions
+1. Create a **private** GitHub repository and push this project to it.
+2. Settings > Secrets and variables > Actions > New repository secret. Add:
+   `TRAVELPAYOUTS_TOKEN`, `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, `ALERT_RECIPIENTS`
+   (comma-separated), and optionally `TRAVELPAYOUTS_MARKER`.
+3. Actions tab > **scan** > Run workflow. Check the log, then wait for the hourly schedule.
+
+How it persists data: each run restores `flightfinder.db` from the `data` branch and force-pushes
+it back as a single commit, so the repo doesn't grow. Don't delete that branch unless you want to
+reset history. A failed run emails you (if email is working). GitHub also emails the repo owner
+about failed scheduled runs.
+
+### Free-minutes budget
+Private repos get 2,000 free Actions minutes a month. An hourly job is about 720 runs, so each run
+must average under about 2.7 minutes. `schedule.max_runtime_seconds` (default 100) stops scanning
+early to stay inside this. If you're near the limit, scan every 2 hours (edit the cron to
+`17 */2 * * *`) or reduce origins/months. Public repos have unlimited minutes, but your database
+branch and config would be public, so prefer private.
+
+GitHub may delay scheduled runs by several minutes, which is fine for an hourly scan. GitHub
+disables scheduled workflows after 60 days without repository activity on public repos. The
+hourly `data` branch push counts as activity in any case.
+
+## Configuration (`config.yaml`)
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `travellers` | 2 | People travelling. Totals are `price x travellers`. |
+| `origins` | BHX, MAN, LHR, LGW, STN, LTN, LCY, SEN | Airports to fly from. |
+| `destinations.include` / `exclude` | empty | Airport/city IATA codes. Empty include = anywhere. |
+| `destinations.include_countries` / `exclude_countries` | `[]` / `[GB]` | ISO country codes. |
+| `trip.months_ahead` | 9 | How far ahead to search (1-11). |
+| `trip.min_nights` / `max_nights` | 3 / 14 | Trip length. |
+| `preferences.cabin`, `max_stops`, `currency`, `market` | economy, 1, GBP, gb | Fare preferences. |
+| `detection.min_saving_pct` | 40 | Flag fares this far below the route median. |
+| `detection.instant_saving_pct` | 60 | Email immediately at or above this saving. |
+| `detection.min_samples` | 10 | History needed per route for the % rule. |
+| `detection.ceiling_pp` | 50 | Also flag any fare at or under this price per person. |
+| `detection.instant_ceiling_pp` | 25 | Email immediately at or under this price per person. |
+| `detection.route_ceilings` | `{}` | Per-route overrides, e.g. `{"JFK": 250, "MAN-BKK": 300}`. |
+| `detection.realert_drop` | 10 | Re-send the same trip only if it falls by this much per person. |
+| `verification.*` | on, 8 per run | Google Flights check settings. |
+| `schedule.scan_interval_minutes` | 60 | Scans closer together than about 75% of this are skipped. |
+| `schedule.digest_time`, `timezone` | 08:00, Europe/London | Daily digest is sent by the first scan after this time. |
+
+**Changing the schedule:** the cron line in `.github/workflows/scan.yml` controls how often GitHub
+starts a run. `scan_interval_minutes` stops runs from scanning more often than you want. To scan
+every 30 minutes, set the cron to `*/30 * * * *` and `scan_interval_minutes: 30`, but watch the
+minutes budget above.
+
+**Tuning thresholds:** run `python -m flightfinder stats` to see route medians. Too many alerts:
+raise `min_saving_pct`, lower `ceiling_pp`. Too few: lower `min_saving_pct` to about 30, or raise
+`min_samples` patience by letting history build.
+
+## Alerts on your phone
+Gmail has no free SMS, but its app can push-notify you:
+1. Create a Gmail filter for messages from your sender address (or with subject containing
+   `FlightFinder` / starting with `🚨`) and apply a label such as `Flights`.
+2. In the Gmail mobile app: Settings > your account > Notifications > **High priority only** or
+   **All**, then Manage notifications for the `Flights` label and set sound/alerts.
+3. Mark the sender as a VIP (iOS Mail) or add a priority filter so instant alerts break through.
+
+## Project layout
+```
+flightfinder/
+  config.py        validated config and env secrets
+  models.py        Offer, Deal, Verification
+  providers/       base interfaces, Travelpayouts provider, Google Flights verifier
+  filters.py       trip window / stops / destination filtering
+  store.py         SQLite: price history, alerts, metadata
+  detector.py      % below median + ceilings + re-alert rule
+  scanner.py       the pipeline and daily digest
+  notifiers/       Gmail SMTP and message formatting
+  cli.py           python -m flightfinder <command>
+scripts/spike.py   one-off live API check
+tests/             pytest suite (offline)
+```
+
+Swap in a different data source (for example a paid API) by implementing `Provider` or `Verifier`
+in `flightfinder/providers/base.py` and using it in `cli.py`.
+
+## Tests and lint
+```bash
+pytest
+ruff check .
+```
+
+## Troubleshooting
+- `TRAVELPAYOUTS_TOKEN is not set` / `rejected the token`: check the secret or `.env`.
+- Gmail `Username and Password not accepted`: use the 16-character **app password**, not your normal
+  password, and make sure 2-Step Verification is on.
+- Many "not verified" labels: Google Flights blocked or changed. The scan still works; verification
+  can be disabled with `verification.enabled: false`.
+- No deals for days: check `stats` for tracked routes. If it's empty, the API returned nothing;
+  rerun `scripts/spike.py`.

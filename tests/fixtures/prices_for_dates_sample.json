@@ -1,0 +1,38 @@
+{
+  "_note": "SYNTHETIC fixture built from the documented prices_for_dates response shape. Replace with tests/fixtures/live_prices_for_dates.json output of scripts/spike.py once you have a token.",
+  "success": true,
+  "currency": "gbp",
+  "data": [
+    {
+      "origin": "MAN", "destination": "MAD", "origin_airport": "MAN", "destination_airport": "MAD",
+      "price": 38, "airline": "IB", "flight_number": "3002",
+      "departure_at": "2027-02-10T07:00:00+00:00", "return_at": "2027-02-15T14:30:00+00:00",
+      "transfers": 0, "return_transfers": 0, "duration": 330, "duration_to": 165, "duration_back": 165,
+      "link": "/search/MAN1002MAD15021?t=IB123"
+    },
+    {
+      "origin": "LON", "destination": "BCN", "origin_airport": "STN", "destination_airport": "BCN",
+      "price": 21, "airline": "FR", "departure_at": "2027-03-04T06:10:00+00:00",
+      "return_at": "2027-03-07T21:00:00+00:00", "transfers": 0, "return_transfers": 0,
+      "link": "/search/STN0403BCN07031?t=FR456"
+    },
+    {
+      "origin": "BHX", "destination": "JFK", "origin_airport": "BHX", "destination_airport": "JFK",
+      "price": 640, "airline": "BA", "departure_at": "2027-03-04T10:00:00+00:00",
+      "return_at": "2027-03-30T10:00:00+00:00", "transfers": 2, "return_transfers": 1,
+      "link": "/search/BHX0403JFK30031?t=BA789"
+    },
+    {
+      "origin": "MAN", "destination": "DUB", "price": 19, "airline": "FR",
+      "departure_at": "2027-02-10T07:00:00+00:00", "return_at": "2027-02-11T07:00:00+00:00",
+      "transfers": 0, "return_transfers": 0, "link": "/search/MAN1002DUB11021"
+    },
+    {
+      "origin": "MAN", "destination": "ROM", "price": 0, "departure_at": "2027-02-10T07:00:00+00:00",
+      "return_at": "2027-02-15T07:00:00+00:00"
+    },
+    {
+      "origin": "MAN", "destination": "PAR", "price": 55, "departure_at": "2027-02-10T07:00:00+00:00"
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+name: scan
+
+on:
+  schedule:
+    # Hourly, offset from the top of the hour (the busiest time for GitHub's scheduler).
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Ignore schedule.scan_interval_minutes"
+        type: boolean
+        default: true
+
+# Never run two scans at once (they share the database).
+concurrency:
+  group: flightfinder-scan
+  cancel-in-progress: false
+
+permissions:
+  contents: write # push the database to the `data` branch
+
+env:
+  DB_BRANCH: data
+  DB_FILE: flightfinder.db
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      TRAVELPAYOUTS_TOKEN: ${{ secrets.TRAVELPAYOUTS_TOKEN }}
+      TRAVELPAYOUTS_MARKER: ${{ secrets.TRAVELPAYOUTS_MARKER }}
+      GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
+      GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+      ALERT_RECIPIENTS: ${{ secrets.ALERT_RECIPIENTS }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore database from the data branch
+        run: |
+          mkdir -p data
+          if git ls-remote --exit-code --heads origin "$DB_BRANCH" >/dev/null 2>&1; then
+            git fetch --depth=1 origin "$DB_BRANCH"
+            git show "FETCH_HEAD:$DB_FILE" > "data/$DB_FILE"
+            echo "Restored $(du -h "data/$DB_FILE" | cut -f1) database"
+          else
+            echo "No data branch yet; starting with an empty database"
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install .
+
+      - name: Scan
+        run: python -m flightfinder scan ${{ github.event_name == 'workflow_dispatch' && inputs.force && '--force' || '' }}
+
+      # Runs even if the scan failed, so history gathered so far is kept.
+      # The branch is replaced with a single commit each time, so the repo does not grow.
+      - name: Save database to the data branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f "data/$DB_FILE" ]; then echo "No database to save"; exit 0; fi
+          tmp="$(mktemp -d)"
+          cp "data/$DB_FILE" "$tmp/$DB_FILE"
+          cd "$tmp"
+          git init -q -b "$DB_BRANCH"
+          git config user.name "flightfinder-bot"
+          git config user.email "flightfinder-bot@users.noreply.github.com"
+          git add "$DB_FILE"
+          git commit -q -m "database $(date -u +%Y-%m-%dT%H:%MZ)"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" \
+            push --force "${{ github.server_url }}/${{ github.repository }}.git" "$DB_BRANCH:$DB_BRANCH"
+
+      - name: Email a failure notice
+        if: failure()
+        run: |
+          python -m flightfinder notify-failure "See ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" || true

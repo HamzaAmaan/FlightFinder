@@ -1,0 +1,56 @@
+# FlightFinder configuration. Secrets (tokens, passwords) live in env vars, not here.
+
+# Number of people travelling. Prices are searched per person and multiplied.
+travellers: 2
+
+# Airports to depart from (IATA codes).
+# BHX = Birmingham, MAN = Manchester, London = LHR LGW STN LTN LCY SEN
+origins: [BHX, MAN, LHR, LGW, STN, LTN, LCY, SEN]
+
+destinations:
+  include: []            # empty = anywhere. Otherwise only these IATA codes.
+  exclude: []            # IATA codes to skip, e.g. [DUB]
+  include_countries: []  # ISO country codes, e.g. [ES, PT, IT]. Empty = any.
+  exclude_countries: [GB]  # skip domestic flights
+
+trip:
+  months_ahead: 9        # search departures up to this many months out
+  min_nights: 3
+  max_nights: 14
+
+preferences:
+  cabin: economy         # economy | premium-economy | business | first
+  max_stops: 1           # per direction
+  currency: GBP
+  market: gb             # Aviasales market (which site's price cache to read)
+
+detection:
+  min_saving_pct: 40       # flag fares at least this % below the route's median
+  instant_saving_pct: 60   # email immediately at or above this saving; else daily digest
+  min_samples: 10          # history needed before the % rule applies to a route
+  history_days: 60         # how much history feeds the median
+  ceiling_pp: 50           # also flag any fare at or below this price per person (null to disable)
+  instant_ceiling_pp: 25   # email immediately at or below this price per person (null to disable)
+  route_ceilings: {}       # overrides, e.g. {"JFK": 250, "MAN-BKK": 300} (price per person)
+  realert_drop: 10         # re-send the same trip only if price falls by this much per person
+
+verification:
+  enabled: true
+  max_per_run: 8           # cap on Google Flights lookups per run
+  timeout_seconds: 25
+  tolerance_pct: 25        # reject if Google's price is this much higher than the cached price
+
+schedule:
+  scan_interval_minutes: 60   # scans closer together than ~this are skipped (cron may fire more often)
+  digest_time: "08:00"        # daily digest send time (local, after this time)
+  timezone: Europe/London
+  max_runtime_seconds: 100    # stop scanning to stay in the GitHub free-minutes budget
+
+email:
+  max_instant_per_run: 10     # extra instant deals roll into the digest
+  max_digest_deals: 40
+
+provider:
+  results_per_query: 500
+  request_delay_seconds: 0.4
+  database_path: data/flightfinder.db
