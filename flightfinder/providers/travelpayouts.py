@@ -11,12 +11,14 @@ from __future__ import annotations
 import logging
 import time
 from datetime import date, datetime
+from urllib.parse import urlparse
 
 import requests
 
 from flightfinder.config import Config
 from flightfinder.models import Offer
 from flightfinder.providers.base import Provider, ProviderError, past
+from flightfinder.tls import make_session
 
 log = logging.getLogger(__name__)
 
@@ -75,6 +77,17 @@ def parse_item(item: dict, currency: str, marker: str | None = None) -> Offer | 
     )
 
 
+def _foreign_redirect(resp) -> str | None:
+    """Host we were redirected to, if the response came from somewhere other than the API."""
+    urls = [getattr(r, "url", "") for r in getattr(resp, "history", None) or []] + [getattr(resp, "url", "")]
+    api = urlparse(BASE_URL).hostname
+    for url in urls:
+        host = urlparse(url or "").hostname
+        if host and host != api:
+            return host
+    return None
+
+
 class TravelpayoutsProvider(Provider):
     def __init__(
         self,
@@ -86,7 +99,7 @@ class TravelpayoutsProvider(Provider):
     ) -> None:
         self.token = token
         self.marker = marker
-        self.session = session or requests.Session()
+        self.session = session or make_session()
         self._sleep = sleep
         self.max_attempts = max_attempts
         self.errors: list[str] = []
@@ -101,6 +114,12 @@ class TravelpayoutsProvider(Provider):
                     headers={"X-Access-Token": self.token, "Accept-Encoding": "gzip"},
                     timeout=20,
                 )
+                redirected_to = _foreign_redirect(resp)
+                if redirected_to:
+                    raise ProviderError(
+                        f"request was redirected to {redirected_to}; a corporate proxy or firewall is "
+                        "probably blocking api.travelpayouts.com (try another network)"
+                    )
                 if resp.status_code in (401, 403):
                     raise ProviderError(f"Travelpayouts rejected the token (HTTP {resp.status_code})")
                 if resp.status_code == 429 or resp.status_code >= 500:
@@ -143,7 +162,7 @@ class TravelpayoutsProvider(Provider):
             try:
                 body = self._get(params)
             except ProviderError as exc:
-                if "rejected the token" in str(exc):
+                if "rejected the token" in str(exc) or "redirected to" in str(exc):
                     raise
                 failures += 1
                 self.errors.append(f"{origin} {month}: {exc}")

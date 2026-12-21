@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 import requests
 
 from flightfinder.store import Store
+from flightfinder.tls import make_session
 
 log = logging.getLogger(__name__)
 
@@ -47,7 +48,7 @@ class Places:
                 stale = True
         if stale:
             try:
-                fresh = _download(session or requests.Session())
+                fresh = _download(session or make_session())
                 if fresh:
                     data = fresh
                     store.set_meta("places_json", json.dumps(data, separators=(",", ":")))

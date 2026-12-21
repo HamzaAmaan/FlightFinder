@@ -13,6 +13,7 @@ from typing import Any
 from flightfinder.config import Config
 from flightfinder.models import Offer, Verification
 from flightfinder.providers.base import Verifier
+from flightfinder.tls import ca_bundle
 
 log = logging.getLogger(__name__)
 
@@ -35,10 +36,36 @@ def build_query(offer: Offer, config: Config, passengers: int = 1) -> Any:
     )
 
 
+class NoResultsPage(RuntimeError):
+    """Google returned a page without flight data (bot check, consent page or layout change)."""
+
+
 def _default_fetch(query: Any) -> list[Any]:
+    try:
+        return _fetch(query)
+    except AttributeError as exc:  # fast-flights fails this way when the results script is missing
+        raise NoResultsPage("Google returned no results page (likely a bot check)") from exc
+
+
+def _fetch(query: Any) -> list[Any]:
     from fast_flights import get_flights
 
-    return list(get_flights(query))
+    bundle = ca_bundle()
+    if bundle is None:
+        return list(get_flights(query))
+    # Same request fast-flights makes, plus the corporate CA bundle.
+    from fast_flights.fetcher import URL
+    from fast_flights.parser import parse
+    from primp import Client
+
+    client = Client(
+        impersonate="chrome_145",
+        impersonate_os="macos",
+        referer=True,
+        cookie_store=True,
+        ca_cert_file=bundle,
+    )
+    return list(parse(client.get(URL, params=query.params()).text))
 
 
 def run_with_timeout(fn: Callable[[], Any], timeout: float) -> Any:

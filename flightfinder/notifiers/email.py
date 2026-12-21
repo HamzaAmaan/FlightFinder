@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import logging
 import smtplib
-import ssl
 from abc import ABC, abstractmethod
 from email.message import EmailMessage
 
 from flightfinder.config import Secrets
 from flightfinder.notifiers.formatting import Message
+from flightfinder.tls import ssl_context
 
 log = logging.getLogger(__name__)
 
@@ -44,7 +44,7 @@ class GmailNotifier(Notifier):
         if self._smtp_factory:
             server = self._smtp_factory()
         else:
-            server = smtplib.SMTP_SSL(self.HOST, self.PORT, context=ssl.create_default_context(), timeout=30)
+            server = smtplib.SMTP_SSL(self.HOST, self.PORT, context=ssl_context(), timeout=30)
         try:
             server.login(self.sender, self.password)
             server.send_message(msg)

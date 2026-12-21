@@ -1,6 +1,7 @@
 import json
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -112,3 +113,14 @@ def test_filters():
     assert {o.destination for o in apply_filters(offers, c4, places, today)} == {"MAD", "BCN"}
     c5 = Config(trip={"min_nights": 1, "max_nights": 30, "months_ahead": 1})
     assert apply_filters(offers, c5, places, today) == []  # all depart > 1 month out
+
+
+def test_proxy_redirect_is_reported_not_retried():
+    resp = FakeResp(403, None)
+    resp.url = "https://gateway.zscaler.net/_sm_ccik?x=1"
+    resp.history = [SimpleNamespace(url="https://api.travelpayouts.com/aviasales/v3/prices_for_dates")]
+    s = FakeSession([resp])
+    p = TravelpayoutsProvider("tok", session=s, sleep=lambda _: None)
+    with pytest.raises(ProviderError, match="gateway.zscaler.net"):
+        p.fetch_offers(Config(origins=["MAN", "BHX"]))
+    assert len(s.calls) == 1

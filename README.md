@@ -66,6 +66,22 @@ python -m flightfinder stats                # tracked routes and medians
 > Also check the printed rate-limit headers against the number of calls per scan
 > (`len(origins) x (months_ahead + 1)`, 80 with the defaults).
 
+### Corporate laptops (Zscaler or other HTTPS inspection)
+If you see `CERTIFICATE_VERIFY_FAILED` (for example `Basic Constraints of CA cert not marked critical`),
+your network is re-signing HTTPS traffic. Point FlightFinder at your corporate root CA in `.env`:
+
+```bash
+CORPORATE_CA_CERT="/path/to/Zscaler Root CA.pem"
+```
+
+When it is set, FlightFinder trusts that CA on top of the normal public roots, and turns off only
+Python 3.13+'s extra-strict X.509 check (many corporate CAs fail it). Hostname and chain checks stay
+on. When it is unset (the default, and what GitHub Actions uses), TLS is unchanged.
+`python scripts/spike.py` prints which bundle is in use.
+
+Corporate networks often block outgoing SMTP (ports 465/587). If `test-notify` times out on your
+work network, test email from another network or from a manual GitHub Actions run.
+
 ### 4. Deploy on GitHub Actions
 1. Create a **private** GitHub repository and push this project to it.
 2. Settings > Secrets and variables > Actions > New repository secret. Add:
@@ -154,6 +170,7 @@ ruff check .
 ```
 
 ## Troubleshooting
+- `CERTIFICATE_VERIFY_FAILED`: set `CORPORATE_CA_CERT` (see Corporate laptops above).
 - `TRAVELPAYOUTS_TOKEN is not set` / `rejected the token`: check the secret or `.env`.
 - Gmail `Username and Password not accepted`: use the 16-character **app password**, not your normal
   password, and make sure 2-Step Verification is on.
