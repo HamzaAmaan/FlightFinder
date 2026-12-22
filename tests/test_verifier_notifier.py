@@ -226,3 +226,74 @@ def test_email_shows_band_and_distance():
     assert "Ultra long-haul · 9,574 km" in m.html
     plain = evaluate(make_offer(dest="MAD", price=40), None, CFG.detection)  # no distance known
     assert " km" not in digest_message([(plain, None)], 2, PLACES, "x").text.split("Why flagged")[0]
+
+
+# ---- fli-based Google Flights verifier -------------------------------------------------------
+
+def test_round_trip_tuples_use_outbound_price():
+    from flightfinder.providers.google_flights import _price
+
+    out, back = SimpleNamespace(price=120.0), SimpleNamespace(price=60.0)
+    assert _price((out, back)) == 120.0
+    assert _price(SimpleNamespace(price=80)) == 80.0
+    assert _price(SimpleNamespace(price=0)) is None and _price(SimpleNamespace()) is None
+    v = GoogleFlightsVerifier(lambda f: [(SimpleNamespace(price=44.0), back), (SimpleNamespace(price=39.0), back)])
+    assert v.verify(make_offer(price=40), CFG).price_pp == 39.0
+
+
+def test_build_filters_maps_settings():
+    from fli.models import MaxStops, SeatType, TripType
+
+    from flightfinder.providers.google_flights import build_filters
+
+    cfg = Config(preferences={"max_stops": 0, "cabin": "premium-economy"})
+    f = build_filters(make_offer(origin="MAN", dest="MAD"), cfg, passengers=2)
+    assert f.trip_type == TripType.ROUND_TRIP and len(f.flight_segments) == 2
+    assert f.stops == MaxStops.NON_STOP and f.seat_type == SeatType.PREMIUM_ECONOMY
+    assert f.passenger_info.adults == 2
+
+
+def test_unknown_airport_is_unverified_and_city_code_falls_back():
+    from dataclasses import replace
+
+    from flightfinder.providers.google_flights import build_filters
+
+    called = []
+    v = GoogleFlightsVerifier(lambda f: called.append(f) or [])
+    res = v.verify(make_offer(dest="ZZQ"), CFG)
+    assert res.status == "unverified" and "doesn't know airport ZZQ" in res.note and not called
+    # airport known, city code not: uses the airport
+    o = replace(make_offer(dest="TYO"), destination_airport="HND")
+    assert build_filters(o, CFG).flight_segments[0].arrival_airport[0][0].name == "HND"
+
+
+def test_booking_url_includes_travellers_and_locale():
+    from dataclasses import replace
+
+    v = GoogleFlightsVerifier()
+    url = v.booking_url(make_offer(origin="MAN", dest="MAD"), Config(travellers=2))
+    assert url.startswith("https://www.google.com/travel/flights?tfs=") and "curr=GBP" in url and "gl=GB" in url
+    assert url != v.booking_url(make_offer(origin="MAN", dest="MAD"), Config(travellers=1))  # passengers encoded
+    fallback = v.booking_url(replace(make_offer(dest="TYO"), destination_airport=None), CFG)
+    assert fallback.startswith("https://www.google.com/travel/flights?q=Flights%20from%20MAN%20to%20TYO")
+
+
+def test_corporate_ca_is_passed_to_fli(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    import certifi
+
+    from flightfinder.providers.google_flights import _use_corporate_ca
+
+    text = Path(certifi.where()).read_text()
+    pem = tmp_path / "corp.pem"
+    pem.write_text(text[: text.index("-----END CERTIFICATE-----") + 25] + "\n")
+    monkeypatch.delenv("FLI_CA_BUNDLE", raising=False)
+    monkeypatch.delenv("CORPORATE_CA_CERT", raising=False)
+    import os
+
+    _use_corporate_ca()
+    assert "FLI_CA_BUNDLE" not in os.environ
+    monkeypatch.setenv("CORPORATE_CA_CERT", str(pem))
+    _use_corporate_ca()
+    assert os.environ["FLI_CA_BUNDLE"].endswith(".pem")

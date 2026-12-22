@@ -56,25 +56,19 @@ def travelpayouts() -> None:
 
 
 def google() -> None:
-    from fast_flights import FlightQuery, Passengers, create_query
+    from flightfinder.config import load_config
+    from flightfinder.models import Offer
+    from flightfinder.providers.google_flights import GoogleFlightsVerifier
 
-    from flightfinder.providers.google_flights import _default_fetch
-
+    config = load_config("config.yaml")
     d = date.today() + timedelta(days=60)
-    q = create_query(
-        flights=[
-            FlightQuery(date=d.isoformat(), from_airport="MAN", to_airport="MAD"),
-            FlightQuery(date=(d + timedelta(days=5)).isoformat(), from_airport="MAD", to_airport="MAN"),
-        ],
-        seat="economy", trip="round-trip", passengers=Passengers(adults=1), currency="GBP", max_stops=1,
-    )
-    try:
-        res = _default_fetch(q)
-    except Exception as exc:  # noqa: BLE001
-        print("Google Flights failed:", type(exc).__name__, exc)
-        return
-    print(f"Google Flights: {len(res)} results; cheapest price field = {min((f.price for f in res), default=None)}")
-    print("URL:", q.url())
+    offer = Offer("MAN", "MAD", d, d + timedelta(days=5), 100.0, config.preferences.currency,
+                  origin_airport="MAN", destination_airport="MAD")
+    verifier = GoogleFlightsVerifier()
+    v = verifier.verify(offer, config)
+    price = f"{v.price_pp:.0f}" if v.price_pp else "-"
+    print(f"Google Flights (fli): status={v.status} cheapest={price} note={v.note}")
+    print("URL:", verifier.booking_url(offer, config))
 
 
 if __name__ == "__main__":

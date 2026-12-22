@@ -31,6 +31,7 @@ GitHub Actions (hourly)
   - [Trip length per destination (`route_nights`)](#trip-length-per-destination-route_nights)
   - [Price ceilings by distance (`distance_bands`)](#price-ceilings-by-distance-distance_bands)
   - [Monthly re-send (`resend_day`)](#monthly-re-send-resend_day)
+  - [Google Flights checks](#google-flights-checks)
 - [Alerts on your phone](#alerts-on-your-phone)
 - [Project layout](#project-layout)
 - [Previewing email changes](#previewing-email-changes)
@@ -40,8 +41,9 @@ GitHub Actions (hourly)
 ## How it works, and what it can't do
 
 - **Data source:** the Travelpayouts (Aviasales) Data API returns prices from recent user searches,
-  not live fares. A mistake fare may show up late or not at all. Google Flights (via the unofficial
-  `fast-flights` library) double-checks each candidate before you're alerted.
+  not live fares. A mistake fare may show up late or not at all. Google Flights (via the free,
+  unofficial [`fli`](https://github.com/punitarani/fli) library, PyPI package `flights`)
+  double-checks each candidate before you're alerted. See [Google Flights checks](#google-flights-checks).
 - **Prices are per person.** The total for your party is `price x travellers`. Google Flights is
   queried for one adult so it matches the cached per-person price. Seat availability for 2 isn't
   checked, so confirm on the booking page.
@@ -166,7 +168,7 @@ hourly `data` branch push counts as activity in any case.
 | `detection.distance_bands` | on, 4 bands | Price ceilings by flight distance. See [Price ceilings by distance](#price-ceilings-by-distance-distance_bands). |
 | `detection.route_ceilings` | `{}` | Price per person ceilings per destination, route or country, e.g. `{JFK: 250, JP: 400, MAN-BKK: 300}`. Keys work like `route_nights` keys (see [Destination and country codes](#destination-and-country-codes)). |
 | `detection.realert_drop` | 10 | Re-send the same trip only if it falls by this much per person (or on the monthly re-send day). |
-| `verification.*` | on, 8 per run | Google Flights check settings. |
+| `verification.*` | on, 8 per run (15 in `config.yaml`) | Google Flights check settings. See [Google Flights checks](#google-flights-checks). |
 | `email.resend_day` | 1 | Day of the month (1-28) when every deal still being found is emailed again. `null` = off. See [Monthly re-send](#monthly-re-send-resend_day). |
 | `email.max_options_per_route` | 10 | Deals to the same destination (any of your airports) are grouped under one heading, with a dates/price summary and then full details. Shows at most this many options per destination. |
 | `email.max_digest_deals` | unset | Set this to cap how many deals the daily digest includes (best savings kept). Unset means no cap. |
@@ -394,6 +396,47 @@ found is emailed again. That's useful for deals you skipped but might book now.
 **Changing or turning it off:** set `resend_day` in `config.yaml` (e.g. `15`, or `null` for off),
 or set the `RESEND_DAY` GitHub variable (`15`, or `off`). An empty variable uses `config.yaml`.
 
+### Google Flights checks
+Before alerting you, FlightFinder checks each deal on Google Flights for free, using the
+unofficial [`fli`](https://github.com/punitarani/fli) library (PyPI `flights`). `fli` calls Google
+Flights' own data service rather than scraping the web page, so it isn't stopped by Google's
+"Verifying..." bot check. Google has no official flights API.
+
+**How a check works:**
+1. Deals are checked instant ones first, then by biggest saving. Checking stops after
+   `verification.max_per_run` checks, or when the scan's time limit (`schedule.max_runtime_seconds`)
+   runs out. Deals it doesn't reach are sent marked "not verified".
+2. Each check searches that exact trip: return, same airports and dates, your cabin, at most your
+   `max_stops`, for 1 adult in your currency. It's about 2 seconds and 2 requests per check, and it
+   gives up after `timeout_seconds`.
+3. The cheapest Google price decides the result:
+
+   | Google's cheapest | Result |
+   | --- | --- |
+   | No more than `tolerance_pct` (25%) above the cached price | **Verified**. Sent with both prices, and the headline uses Google's. |
+   | More than 25% above | **Rejected**. Dropped as a stale fare, no email. |
+   | Error, timeout, blocked, or no results | **Not verified**. Sent, with the reason. |
+
+4. A verified deal is re-scored at Google's price, and dropped if it no longer qualifies.
+
+Every deal gets a Google Flights link that searches for all your travellers, whether it was checked
+or not.
+
+**Settings** (`verification` in `config.yaml`):
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | `false` turns checks off. Links are then left out too. |
+| `max_per_run` | 8 (15 in `config.yaml`) | Most checks per scan. `0` keeps the links but skips the checks. |
+| `timeout_seconds` | 25 | Give up on one check after this long. |
+| `tolerance_pct` | 25 | How much dearer Google may be before a deal is rejected. |
+
+To pick `max_per_run`, run `python scripts/time_checks.py`. It times the Travelpayouts step and some
+real checks, then suggests a value that fits your time limit. Because `fli` is unofficial, Google may
+break it at any point. Checks then come back "not verified" and the scan keeps working.
+`pip install -U flights` usually picks up the fix. The version is pinned below 0.12 in
+`pyproject.toml` so an update can't break things unexpectedly.
+
 **Changing the schedule:** the cron line in `.github/workflows/scan.yml` controls how often GitHub
 starts a run. `scan_interval_minutes` stops runs from scanning more often than you want. To scan
 every 30 minutes, set the cron to `*/30 * * * *` and `scan_interval_minutes: 30`, but watch the
@@ -450,8 +493,13 @@ ruff check .
   password, and make sure 2-Step Verification is on.
 - Not sure what `verification.max_per_run` to use: run `python scripts/time_checks.py` on a normal
   (non-corporate) network. It times the Travelpayouts step and some Google checks, then suggests a value.
-- Many "not verified" labels: Google Flights blocked or changed. The scan still works; verification
-  can be disabled with `verification.enabled: false`.
+- Many "not verified" labels: Google blocked the checks or changed its site, or `max_per_run` ran
+  out. The scan still works. Run `python scripts/time_checks.py` to see whether checks succeed. If
+  `fli` has stopped working, `pip install -U flights` may fix it. Verification can be turned off
+  with `verification.enabled: false`.
+- "Google Flights doesn't know airport XXX" in a deal: the trip only had a city code that `fli`
+  doesn't recognise (e.g. `TYO`). The deal is still sent, marked not verified, with a text-search
+  Google Flights link.
 - No deals for days: check `stats` for tracked routes. If it's empty, the API returned nothing;
   rerun `scripts/spike.py`.
 - A deal you've already been emailed isn't sent again. It only re-sends after a drop of
