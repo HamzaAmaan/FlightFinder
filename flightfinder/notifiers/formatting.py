@@ -117,7 +117,7 @@ def _detail_title(d: dict) -> str:
 def _deal_text(d: dict) -> str:
     lines = [
         _detail_title(d),
-        f"{d['pp']} per person  |  {d['total']} total for {d['travellers']}",
+        f"{d['total']} total for {d['travellers']}  |  {d['pp']} per person",
     ]
     if d["usual"]:
         lines.append(f"Usual price: {d['usual']} pp" + (f"  |  Saving: {d['saving']}" if d["saving"] else ""))
@@ -137,8 +137,8 @@ def _deal_text(d: dict) -> str:
 def _deal_html(d: dict) -> str:
     rows = [
         f"<div style='font-weight:bold'>{escape(_detail_title(d))}</div>",
-        f"<div style='font-size:18px;margin:4px 0'><b>{escape(d['pp'])}</b> per person · "
-        f"{escape(d['total'])} total for {d['travellers']}</div>",
+        f"<div style='font-size:18px;margin:4px 0'><b>{escape(d['total'])}</b> total for {d['travellers']} · "
+        f"{escape(d['pp'])} per person</div>",
     ]
     if d["usual"]:
         s = f" · <b style='color:#0a7d32'>{escape(d['saving'])} off</b>" if d["saving"] else ""

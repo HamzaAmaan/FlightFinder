@@ -297,3 +297,9 @@ def test_corporate_ca_is_passed_to_fli(monkeypatch, tmp_path):
     monkeypatch.setenv("CORPORATE_CA_CERT", str(pem))
     _use_corporate_ca()
     assert os.environ["FLI_CA_BUNDLE"].endswith(".pem")
+
+
+def test_total_shown_before_per_person():
+    m = instant_message(deal(36), 2, PLACES, None)
+    assert "£72 total for 2  |  £36 per person" in m.text
+    assert "<b>£72</b> total for 2 · £36 per person" in m.html
