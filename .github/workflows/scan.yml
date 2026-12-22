@@ -39,7 +39,8 @@ jobs:
       DESTINATIONS_EXCLUDE: ${{ vars.DESTINATIONS_EXCLUDE }}
       ROUTE_CEILINGS: ${{ vars.ROUTE_CEILINGS }}
     steps:
-      - uses: actions/checkout@v4
+      # v6+ supports SHA-256 repositories (this repo uses SHA-256 object IDs).
+      - uses: actions/checkout@v6
 
       - name: Restore database from the data branch
         run: |
@@ -52,7 +53,7 @@ jobs:
             echo "No data branch yet; starting with an empty database"
           fi
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -71,10 +72,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ ! -f "data/$DB_FILE" ]; then echo "No database to save"; exit 0; fi
+          # Match the repository's hash algorithm (sha1 or sha256), or GitHub rejects the push.
+          format="$(git rev-parse --show-object-format)"
           tmp="$(mktemp -d)"
           cp "data/$DB_FILE" "$tmp/$DB_FILE"
           cd "$tmp"
-          git init -q -b "$DB_BRANCH"
+          git init -q --object-format="$format" -b "$DB_BRANCH"
           git config user.name "flightfinder-bot"
           git config user.email "flightfinder-bot@users.noreply.github.com"
           git add "$DB_FILE"
