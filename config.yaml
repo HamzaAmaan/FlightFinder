@@ -49,7 +49,7 @@ schedule:
 email:
   # max_instant_per_run: 10   # cap destinations in each scan's instant email (extras go to the digest).
   #                           # Unset = no cap.
-  max_digest_deals: 40
+  # max_digest_deals: 40      # cap deals in the daily digest (cheapest/best kept). Unset = no cap.
   max_options_per_route: 10   # deals to the same destination are grouped; show at most this many each
 
 provider:

@@ -197,7 +197,7 @@ def maybe_send_digest(
         if cur is None or r["price_pp"] < cur[2]:
             best[r["offer_key"]] = (deal, url, r["price_pp"])
     entries = sorted(best.values(), key=lambda e: (-(e[0].saving_pct or 0), e[0].price_pp))
-    shown = [(d, u) for d, u, _ in entries[: config.email.max_digest_deals]]
+    shown = [(d, u) for d, u, _ in entries[: config.email.max_digest_deals]]  # None = all
     label = f"{local:%a %d %b}"
     notifier.send(digest_message(shown, config.travellers, places, label, config.email.max_options_per_route))
     store.mark_sent([r["id"] for r in rows], now)

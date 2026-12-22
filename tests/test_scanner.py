@@ -175,3 +175,26 @@ def evaluate_instant(offer):
     from flightfinder.detector import evaluate
 
     return evaluate(offer, None, Config().detection)
+
+
+def _queue_digest(n):
+    store = Store()
+    # £40: under the £50 ceiling (a deal) but over the £25 instant ceiling, so it goes to the digest
+    dests = ["MAD", "ROM", "ATH", "LIS", "BCN"][:n]
+    offers = [make_offer(dest=d, price=40, days_out=40 + i) for i, d in enumerate(dests)]
+    run(offers, store=store, notifier=FakeNotifier(), now=NOW.replace(hour=6))  # before digest time: queued
+    return store
+
+
+def test_digest_uncapped_when_unset():
+    assert Config().email.max_digest_deals is None
+    store = _queue_digest(5)
+    assert len(store.pending_alerts()) == 5
+    assert maybe_send_digest(Config(), store, FakeNotifier(), PLACES, NOW) == 5
+
+
+def test_digest_cap_when_set():
+    store = _queue_digest(5)
+    n = FakeNotifier()
+    assert maybe_send_digest(Config(email={"max_digest_deals": 2}), store, n, PLACES, NOW) == 2
+    assert store.pending_alerts() == []  # all marked sent, extras dropped

@@ -126,6 +126,7 @@ hourly `data` branch push counts as activity in any case.
 | `detection.realert_drop` | 10 | Re-send the same trip only if it falls by this much per person. |
 | `verification.*` | on, 8 per run | Google Flights check settings. |
 | `email.max_options_per_route` | 10 | Deals to the same destination (any of your airports) are grouped under one heading, with a dates/price summary and then full details. Shows at most this many options per destination. |
+| `email.max_digest_deals` | unset | Set this to cap how many deals the daily digest includes (best savings kept). Unset means no cap. |
 | `email.max_instant_per_run` | unset | Each scan sends at most one instant email. Set this to cap how many destinations it includes (the rest go to the digest). Unset means no cap. |
 | `schedule.scan_interval_minutes` | 60 | Scans closer together than about 75% of this are skipped. |
 | `schedule.digest_time`, `timezone` | 08:00, Europe/London | Daily digest is sent by the first scan after this time. |
