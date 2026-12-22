@@ -42,8 +42,10 @@ detection:
   distance_bands:
     enabled: true
     bands:                 # max_km: trips shorter than this. The last band has no max_km.
-      - {max_km: 1500, ceiling_pp: 50,  instant_ceiling_pp: 25,  name: short-haul}
+      - {max_km: 2000, ceiling_pp: 50,  instant_ceiling_pp: 25,  name: short-haul}
+      - {max_km: 3000, ceiling_pp: 85,  instant_ceiling_pp: 40,  name: shodium-haul}
       - {max_km: 4000, ceiling_pp: 120, instant_ceiling_pp: 60,  name: medium-haul}
+      - {max_km: 6000, ceiling_pp: 185, instant_ceiling_pp: 105, name: medong-haul}
       - {max_km: 8000, ceiling_pp: 250, instant_ceiling_pp: 150, name: long-haul}
       - {ceiling_pp: 400, instant_ceiling_pp: 250, name: ultra long-haul}
   realert_drop: 10         # re-send the same trip only if price falls by this much per person
