@@ -88,6 +88,7 @@ work network, test email from another network or from a manual GitHub Actions ru
 2. Settings > Secrets and variables > Actions > New repository secret. Add:
    `TRAVELPAYOUTS_TOKEN`, `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, `ALERT_RECIPIENTS`
    (comma-separated), and optionally `TRAVELPAYOUTS_MARKER`.
+   `ALERT_RECIPIENTS` can be a repository **variable** instead of a secret, since it isn't sensitive.
 3. Actions tab > **scan** > Run workflow. Check the log, then wait for the hourly schedule.
 
 How it persists data: each run restores `flightfinder.db` from the `data` branch and force-pushes

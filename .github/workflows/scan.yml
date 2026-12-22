@@ -32,7 +32,8 @@ jobs:
       TRAVELPAYOUTS_MARKER: ${{ secrets.TRAVELPAYOUTS_MARKER }}
       GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
       GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
-      ALERT_RECIPIENTS: ${{ secrets.ALERT_RECIPIENTS }}
+      # Not sensitive, so a secret or a repository variable both work (secret wins if both set).
+      ALERT_RECIPIENTS: ${{ secrets.ALERT_RECIPIENTS || vars.ALERT_RECIPIENTS }}
       # Optional repository variables (Settings > Secrets and variables > Actions > Variables).
       # When set, they replace the matching setting from config.yaml.
       DESTINATIONS_INCLUDE: ${{ vars.DESTINATIONS_INCLUDE }}
