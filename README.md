@@ -57,6 +57,7 @@ python -m flightfinder test-notify          # sends a sample alert to ALERT_RECI
 python -m flightfinder scan --dry-run       # lists deals, sends and writes nothing
 python -m flightfinder scan --force         # a real run
 python -m flightfinder stats                # tracked routes and medians
+python -m flightfinder preview --open      # sample instant + digest emails in previews/ (sends nothing)
 ```
 
 > **Verify the API once.** The Travelpayouts parser was built from its published documentation but
@@ -124,7 +125,8 @@ hourly `data` branch push counts as activity in any case.
 | `detection.route_ceilings` | `{}` | Per-route overrides, e.g. `{"JFK": 250, "MAN-BKK": 300}`. |
 | `detection.realert_drop` | 10 | Re-send the same trip only if it falls by this much per person. |
 | `verification.*` | on, 8 per run | Google Flights check settings. |
-| `email.max_options_per_route` | 10 | Deals to the same destination (any of your airports) are grouped into one section or email. Shows at most this many options each. |
+| `email.max_options_per_route` | 10 | Deals to the same destination (any of your airports) are grouped under one heading, with a dates/price summary and then full details. Shows at most this many options per destination. |
+| `email.max_instant_per_run` | unset | Each scan sends at most one instant email. Set this to cap how many destinations it includes (the rest go to the digest). Unset means no cap. |
 | `schedule.scan_interval_minutes` | 60 | Scans closer together than about 75% of this are skipped. |
 | `schedule.digest_time`, `timezone` | 08:00, Europe/London | Daily digest is sent by the first scan after this time. |
 
@@ -163,6 +165,13 @@ tests/             pytest suite (offline)
 
 Swap in a different data source (for example a paid API) by implementing `Provider` or `Verifier`
 in `flightfinder/providers/base.py` and using it in `cli.py`.
+
+## Previewing email changes
+`python -m flightfinder preview` renders a sample instant alert and a sample digest with made-up
+fares, using the real email code and your `config.yaml` settings. It writes `previews/instant.*` and
+`previews/digest.*` as `.html` (open in a browser), `.txt` (the plain-text part) and `.eml`
+(double-click to open in Apple Mail or Outlook as a real email). Add `--open` to open the HTML
+straight away. Nothing is sent, and `previews/` is gitignored.
 
 ## Tests and lint
 ```bash

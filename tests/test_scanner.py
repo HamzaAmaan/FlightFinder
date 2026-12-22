@@ -100,7 +100,15 @@ def test_notifier_failure_keeps_deal_for_digest():
     assert res.instant_sent == 0 and res.queued == 1 and res.errors
 
 
-def test_instant_cap_counts_emails_and_rolls_into_digest():
+def test_several_destinations_go_in_one_instant_email():
+    offers = [make_offer(dest=dst, price=20 + i, days_out=40 + i) for i, dst in enumerate(["MAD", "ROM", "ATH"])]
+    res, _, n = run(offers, store=Store(), now=NOW.replace(hour=6))
+    assert len(n.sent) == 1 and res.instant_emails == 1 and res.instant_sent == 3 and res.queued == 0
+    assert n.sent[0].subject.startswith("🚨 3 deals:")
+    assert all(f"== {name}" in n.sent[0].text for name in ("Madrid", "Rome", "Athens"))
+
+
+def test_instant_cap_limits_destinations_and_rolls_into_digest():
     store = Store()
     offers = [make_offer(dest=dst, price=20 + i, days_out=40 + i) for i, dst in enumerate(["MAD", "ROM", "ATH"])]
     cfg = Config(email={"max_instant_per_run": 1})
@@ -149,3 +157,21 @@ def test_history_accumulates_across_scans():
     run(offers, store=s, notifier=FakeNotifier())
     run(offers, store=s, notifier=FakeNotifier(), now=NOW + timedelta(days=1))
     assert s.route_stats(NOW + timedelta(days=1), 60)[("MAN", "ROM")].samples == 3
+
+
+def test_instant_cap_unset_means_no_limit():
+    from flightfinder.scanner import plan_instant
+
+    entries = [(make_offer(dest=d, price=20, days_out=40), None) for d in ["MAD", "ROM", "ATH", "LIS", "BCN"]]
+    entries = [(evaluate_instant(o), u) for o, u in entries]
+    assert Config().email.max_instant_per_run is None
+    shown, queued = plan_instant(entries, Config())
+    assert len(shown) == 5 and queued == {}
+    shown, _ = plan_instant(entries, Config(email={"max_instant_per_run": 2}))
+    assert len(shown) == 2
+
+
+def evaluate_instant(offer):
+    from flightfinder.detector import evaluate
+
+    return evaluate(offer, None, Config().detection)

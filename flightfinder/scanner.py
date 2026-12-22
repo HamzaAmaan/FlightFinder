@@ -12,7 +12,7 @@ from flightfinder.detector import detect, reprice
 from flightfinder.filters import apply_filters
 from flightfinder.models import Deal, deal_from_dict, deal_to_dict
 from flightfinder.notifiers.email import Notifier
-from flightfinder.notifiers.formatting import digest_message, group_by_route, instant_route_message
+from flightfinder.notifiers.formatting import Entry, digest_message, group_by_route, instant_alert_message
 from flightfinder.places import Places
 from flightfinder.providers.base import Provider, Verifier, past
 from flightfinder.store import Store
@@ -84,6 +84,22 @@ def _verify_deals(
     return out
 
 
+def plan_instant(entries: list[Entry], config: Config) -> tuple[list[Entry], dict[str, int]]:
+    """Pick which instant deals go in this scan's email.
+
+    Returns the entries to show and, per destination, how many options were held back for the
+    digest because of email.max_options_per_route. Destinations beyond email.max_instant_per_run
+    (when set) are left out entirely and also go to the digest.
+    """
+    max_opts = config.email.max_options_per_route
+    groups = group_by_route(entries)
+    if config.email.max_instant_per_run is not None:
+        groups = groups[: config.email.max_instant_per_run]
+    shown = [e for g in groups for e in g.entries[:max_opts]]
+    queued = {g.destination: len(g.entries) - max_opts for g in groups if len(g.entries) > max_opts}
+    return shown, queued
+
+
 def run_scan(
     config: Config,
     provider: Provider,
@@ -120,25 +136,23 @@ def run_scan(
 
     store.record_offers(kept, now)
 
-    # One instant email per destination. Options beyond the per-route cap, routes beyond the
-    # per-run email cap, and anything whose email fails all go to the daily digest instead.
+    # One instant email per scan, grouped by destination. Options beyond the per-route cap,
+    # destinations beyond the per-email cap, and everything if the send fails go to the digest.
     sent: set[int] = set()
     if notifier is not None:
-        max_opts = config.email.max_options_per_route
-        groups = group_by_route([(d, urls.get(d.offer.key)) for d in deals if d.instant])
-        for group in groups[: config.email.max_instant_per_run]:
-            shown, extra = group.entries[:max_opts], group.entries[max_opts:]
+        shown, queued = plan_instant([(d, urls.get(d.offer.key)) for d in deals if d.instant], config)
+        if shown:
             try:
-                notifier.send(instant_route_message(shown, config.travellers, places, len(extra)))
+                notifier.send(instant_alert_message(shown, config.travellers, places, queued))
             except Exception as exc:  # noqa: BLE001 - keep the deals for the digest instead
-                log.error("instant email failed for %s: %s", group.destination, exc)
+                log.error("instant email failed: %s", exc)
                 result.errors.append(f"instant email failed: {exc}")
-                continue
-            result.instant_emails += 1
-            for deal, url in shown:
-                store.add_alert(deal.offer, "instant", "sent", now, deal_to_dict(deal, url))
-                sent.add(id(deal))
-                result.instant_sent += 1
+            else:
+                result.instant_emails = 1
+                for deal, url in shown:
+                    store.add_alert(deal.offer, "instant", "sent", now, deal_to_dict(deal, url))
+                    sent.add(id(deal))
+                    result.instant_sent += 1
 
     for deal in deals:
         if id(deal) in sent:

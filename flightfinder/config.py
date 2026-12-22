@@ -138,7 +138,8 @@ class Schedule(_Base):
 
 
 class EmailSettings(_Base):
-    max_instant_per_run: int = Field(10, ge=0)  # instant emails (one per destination) per scan
+    # Destinations in the one instant email per scan. None (unset) = no limit.
+    max_instant_per_run: int | None = Field(None, ge=0)
     max_digest_deals: int = Field(40, ge=1)
     max_options_per_route: int = Field(10, ge=1)  # date/airport options shown per destination
 

@@ -144,6 +144,24 @@ def cmd_send_digest(args: argparse.Namespace) -> int:
         store.close()
 
 
+def cmd_preview(args: argparse.Namespace) -> int:
+    import webbrowser
+
+    from flightfinder.preview import write_previews
+
+    config = load_config(args.config)
+    previews = write_previews(config, args.out)
+    for p in previews:
+        print(f"{p.name}: {p.subject}")
+        for path in p.paths:
+            print(f"  {path}")
+    print("\nOpen the .html in a browser, or the .eml in Apple Mail/Outlook to see it as an email.")
+    if args.open:
+        for p in previews:
+            webbrowser.open(p.paths[0].resolve().as_uri())
+    return 0
+
+
 def cmd_notify_failure(args: argparse.Namespace) -> int:
     secrets = Secrets.from_env()
     notifier = GmailNotifier(secrets)
@@ -169,6 +187,10 @@ def build_parser() -> argparse.ArgumentParser:
     d = sub.add_parser("send-digest", help="send the pending digest now")
     d.add_argument("--force", action="store_true")
     d.set_defaults(fn=cmd_send_digest)
+    pv = sub.add_parser("preview", help="write sample instant and digest emails to files (sends nothing)")
+    pv.add_argument("--out", default="previews", help="output folder (default: previews/)")
+    pv.add_argument("--open", action="store_true", help="open the HTML previews in your browser")
+    pv.set_defaults(fn=cmd_preview)
     nf = sub.add_parser("notify-failure", help="email a failure notice")
     nf.add_argument("message", nargs="?", default="See the GitHub Actions run for details.")
     nf.set_defaults(fn=cmd_notify_failure)

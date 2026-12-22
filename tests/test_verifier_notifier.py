@@ -9,10 +9,9 @@ from flightfinder.detector import evaluate
 from flightfinder.models import Verification
 from flightfinder.notifiers.email import GmailNotifier
 from flightfinder.notifiers.formatting import (
-    WARNING,
     digest_message,
+    instant_alert_message,
     instant_message,
-    instant_route_message,
     money,
     subject_for,
 )
@@ -89,7 +88,8 @@ def test_unverified_shows_cached_price_only():
 def test_digest_message():
     m = digest_message([(deal(), None), (deal(30), "https://g")], 2, PLACES, "Mon 05 Jan")
     assert "2 deals to 1 destination" in m.subject and m.text.count("per person") == 2
-    assert "== Madrid: from £30pp (70% off), 2 options ==" in m.text and "---" not in m.text.split(WARNING)[0]
+    assert "== Madrid (MAD): from £30pp (70% off) · 2 options ==" in m.text
+    assert "-" * 40 not in m.text  # one destination, no separator
 
 
 def _deal_to(dest, price, origin="MAN", days_out=30):
@@ -104,21 +104,43 @@ def test_digest_groups_by_destination_across_origins_and_caps_options():
     m = digest_message(entries, 2, places, "Mon 05 Jan", max_options=2)
     assert "5 deals to 2 destinations" in m.subject and "best Rome 80% off" in m.subject
     text = m.text
-    assert text.index("Rome") < text.index("== Madrid")  # best saving first
-    assert "== Madrid: from £38pp (62% off), 4 options ==" in text
-    madrid = text[text.index("== Madrid"):]
-    assert madrid.index("STN") < madrid.index("MAN to Madrid")  # cheapest option first
-    assert "…and 2 more options from £50pp" in text and "BHX to Madrid" not in text
-    assert "== Rome" not in text  # single-option routes don't get a group heading
-    assert "<h2" in m.html and "Madrid: from £38pp" in m.html
+    assert text.index("== Rome") < text.index("== Madrid")  # best saving first
+    madrid = text[text.index("== Madrid (MAD): from £38pp (62% off) · 4 options =="):]
+    summary, details = madrid.split("Details:", 1)
+    # summary: one dates -> price line per shown option, cheapest first, plus the overflow line
+    lines = [ln for ln in summary.splitlines() if ln.strip().startswith("•")]
+    assert len(lines) == 2 and "STN  £38pp (£76 total)  62% off" in lines[0] and "MAN  £45pp" in lines[1]
+    assert "…and 2 more options from £50pp" in summary
+    # details: full block per shown option, with both links
+    assert "· from STN (STN)" in details  # origin shown on each detail block
+    assert details.count("per person") == 2 and details.count("Aviasales (recent-search cache)") == 2
+    assert "(BHX)" not in madrid.split("-" * 40)[0]
+    assert "<h2" in m.html and "Madrid (MAD): from £38pp" in m.html and "Details" in m.html
 
 
-def test_instant_route_message_subject():
-    single = instant_route_message([_deal_to("MAD", 38)], 2, PLACES)
+def test_instant_alert_message_subjects_and_layout():
+    places = Places(
+        {"MAD": ["Madrid", "ES"], "ROM": ["Rome", "IT"], "ATH": ["Athens", "GR"], "LIS": ["Lisbon", "PT"]}
+    )
+    single = instant_alert_message([_deal_to("MAD", 38)], 2, places)
     assert single.subject == "🚨 Madrid £38pp (62% off) from MAN"
-    multi = instant_route_message([_deal_to("MAD", 40), _deal_to("MAD", 38, "STN")], 2, PLACES, queued_extra=1)
-    assert multi.subject == "🚨 Madrid from £38pp (62% off), 3 options"
-    assert "1 more option will be in the daily digest." in multi.text
+    one_route = instant_alert_message([_deal_to("MAD", 40), _deal_to("MAD", 38, "STN")], 2, places, {"MAD": 1})
+    assert one_route.subject == "🚨 Madrid from £38pp (62% off), 3 options"
+    assert "1 more option will be in the daily digest." in one_route.text
+    many = instant_alert_message(
+        [_deal_to("MAD", 38), _deal_to("ROM", 20), _deal_to("ATH", 30), _deal_to("LIS", 35),
+         _deal_to("MAD", 39, "STN")],
+        2,
+        places,
+    )
+    assert many.subject == (
+        "🚨 5 deals: Rome from £20pp (80% off), Athens from £30pp (70% off), "
+        "Lisbon from £35pp (65% off) +1 more"
+    )
+    t = many.text
+    assert t.startswith("5 deals to 4 destinations for 2 traveller(s)")
+    assert t.count("Details:") == 4 and t.count("-" * 40) == 3
+    assert t.index("== Rome") < t.index("== Athens") < t.index("== Lisbon") < t.index("== Madrid")
 
 
 class FakeSMTP:

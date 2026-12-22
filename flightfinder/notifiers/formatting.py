@@ -62,10 +62,10 @@ def _details(deal: Deal, travellers: int, places: Places, google_url: str | None
     o = deal.offer
     usual = money(deal.median_pp, o.currency) if deal.median_pp else None
     return {
-        "dest": places.name(o.destination),
+        "origin_code": o.origin,
         "origin": places.name(o.origin),
-        "route": f"{o.origin} → {o.destination}",
         "dates": f"{o.depart_date:%a %d %b %Y} – {o.return_date:%a %d %b %Y} ({o.nights} nights)",
+        "dates_short": f"{o.depart_date:%a %d %b} – {o.return_date:%a %d %b} ({o.nights}n)",
         "pp": money(deal.price_pp, o.currency),
         "total": money(deal.price_pp * travellers, o.currency),
         "travellers": travellers,
@@ -93,10 +93,15 @@ def subject_for(deal: Deal, places: Places) -> str:
     return f"🚨 {dest} {money(deal.price_pp, o.currency)}pp{pct} from {o.origin}"
 
 
+# ---- one option, in full ---------------------------------------------------------------------
+
+def _detail_title(d: dict) -> str:
+    return f"{d['dates']} · from {d['origin']} ({d['origin_code']})"
+
+
 def _deal_text(d: dict) -> str:
     lines = [
-        f"{d['origin']} to {d['dest']}  ({d['route']})",
-        d["dates"],
+        _detail_title(d),
         f"{d['pp']} per person  |  {d['total']} total for {d['travellers']}",
     ]
     if d["usual"]:
@@ -105,7 +110,6 @@ def _deal_text(d: dict) -> str:
     if meta:
         lines.append(" · ".join(meta))
     lines.append(f"Why flagged: {d['reasons']}")
-    lines.append("")
     for r in d["prices"]:
         lines.append(f"{r['source']} ({r['label']}): {r['price']}")
         if r["url"]:
@@ -117,10 +121,8 @@ def _deal_text(d: dict) -> str:
 
 def _deal_html(d: dict) -> str:
     rows = [
-        f"<h3 style='margin:0 0 4px'>{escape(d['origin'])} → {escape(d['dest'])} "
-        f"<span style='color:#888;font-weight:normal'>({escape(d['route'])})</span></h3>",
-        f"<div>{escape(d['dates'])}</div>",
-        f"<div style='font-size:20px;margin:6px 0'><b>{escape(d['pp'])}</b> per person · "
+        f"<div style='font-weight:bold'>{escape(_detail_title(d))}</div>",
+        f"<div style='font-size:18px;margin:4px 0'><b>{escape(d['pp'])}</b> per person · "
         f"{escape(d['total'])} total for {d['travellers']}</div>",
     ]
     if d["usual"]:
@@ -140,18 +142,21 @@ def _deal_html(d: dict) -> str:
             f"<br><span style='color:#888;font-size:12px'>{escape(r['label'])}</span></td>"
             f"<td style='padding:2px 0'>{escape(r['price'])}</td></tr>"
         )
-    rows.append(f"<table style='margin-top:8px;border-collapse:collapse'>{''.join(cells)}</table>")
+    rows.append(f"<table style='margin-top:6px;border-collapse:collapse'>{''.join(cells)}</table>")
     if d["price_note"]:
         rows.append(f"<div style='color:#888;font-size:12px;margin-top:4px'>{escape(d['price_note'])}</div>")
-    return "<div style='margin:0 0 18px;padding:0 0 14px;border-bottom:1px solid #ddd'>" + "".join(rows) + "</div>"
+    return "<div style='margin:0 0 14px;padding:0 0 12px;border-bottom:1px solid #eee'>" + "".join(rows) + "</div>"
 
 
 def _wrap_html(body: str) -> str:
     return (
-        "<html><body style='font-family:-apple-system,Segoe UI,Arial,sans-serif;max-width:640px'>"
+        "<html><head><meta charset='utf-8'></head>"
+        "<body style='font-family:-apple-system,Segoe UI,Arial,sans-serif;max-width:680px'>"
         f"{body}<p style='color:#a33;font-size:13px'>{escape(WARNING)}</p></body></html>"
     )
 
+
+# ---- grouping --------------------------------------------------------------------------------
 
 Entry = tuple[Deal, str | None]  # (deal, Google Flights URL)
 
@@ -191,12 +196,14 @@ def _from_phrase(group: RouteGroup) -> str:
     return f"from {money(d.price_pp, d.offer.currency)}pp{pct}"
 
 
-def _options(n: int) -> str:
-    return f"{n} option{'s' if n != 1 else ''}"
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'s' if n != 1 else ''}"
 
 
 def _group_heading(group: RouteGroup, places: Places, total: int) -> str:
-    return f"{places.name(group.destination)}: {_from_phrase(group)}, {_options(total)}"
+    dest = places.name(group.destination)
+    code = f" ({group.destination})" if dest != group.destination else ""
+    return f"{dest}{code}: {_from_phrase(group)} · {_plural(total, 'option')}"
 
 
 def _overflow_line(extra: list[Entry]) -> str:
@@ -206,48 +213,98 @@ def _overflow_line(extra: list[Entry]) -> str:
     return f"…and {n} more option{'s' if n != 1 else ''} from {price}pp"
 
 
+def _summary_line(d: dict) -> str:
+    saving = f"  {d['saving']} off" if d["saving"] else ""
+    return f"{d['dates_short']}  {d['origin_code']}  {d['pp']}pp ({d['total']} total){saving}"
+
+
 def _render_group(
-    group: RouteGroup, travellers: int, places: Places, max_options: int, extra_note: str | None
+    group: RouteGroup, travellers: int, places: Places, max_options: int, queued: int = 0
 ) -> tuple[str, str]:
-    """Plain-text and HTML for one route group."""
+    """Route heading, then a dates -> price summary, then full details per option.
+
+    `queued` options were held back for the digest: counted in the heading and mentioned.
+    """
     shown, extra = group.entries[:max_options], group.entries[max_options:]
-    total = len(group.entries)
     parts = [_details(d, travellers, places, u) for d, u in shown]
-    heading = _group_heading(group, places, total)
-    notes = []
-    if extra:
-        notes.append(_overflow_line(extra))
-    if extra_note:
-        notes.append(extra_note)
-    text = "\n\n".join(_deal_text(p) for p in parts)
-    html = "".join(_deal_html(p) for p in parts)
-    if total > 1:
-        text = f"== {heading} ==\n\n{text}"
-        html = f"<h2 style='margin:18px 0 8px'>{escape(heading)}</h2>{html}"
-    if notes:
-        text += "\n" + "\n".join(notes)
-        html += "".join(f"<p style='color:#555'>{escape(n)}</p>" for n in notes)
-    return text, html
+    heading = _group_heading(group, places, len(group.entries) + queued)
+    notes = [_overflow_line(extra)] if extra else []
+    if queued:
+        notes.append(f"{queued} more option{'s' if queued != 1 else ''} will be in the daily digest.")
+
+    # plain text
+    text = [f"== {heading} ==", *(f"  • {_summary_line(p)}" for p in parts), *(f"  {n}" for n in notes)]
+    text += ["", "Details:"]
+    text += ["\n" + _deal_text(p) for p in parts]
+
+    # html
+    rows = "".join(
+        f"<tr><td style='padding:3px 12px 3px 0'>{escape(p['dates_short'])}</td>"
+        f"<td style='padding:3px 12px 3px 0'>{escape(p['origin_code'])}</td>"
+        f"<td style='padding:3px 12px 3px 0'><b>{escape(p['pp'])}pp</b> ({escape(p['total'])} total)</td>"
+        f"<td style='padding:3px 0;color:#0a7d32'>{escape(p['saving'] + ' off') if p['saving'] else ''}</td></tr>"
+        for p in parts
+    )
+    html = (
+        "<div style='margin:22px 0 10px;padding:12px;border:1px solid #ddd;border-radius:6px'>"
+        f"<h2 style='margin:0 0 8px;font-size:19px'>{escape(heading)}</h2>"
+        f"<table style='border-collapse:collapse;font-size:14px'>{rows}</table>"
+        + "".join(f"<div style='color:#555;margin-top:4px'>{escape(n)}</div>" for n in notes)
+        + "<div style='margin:12px 0 6px;color:#888;font-size:12px;text-transform:uppercase'>Details</div>"
+        + "".join(_deal_html(p) for p in parts)
+        + "</div>"
+    )
+    return "\n".join(text), html
 
 
-def instant_route_message(
-    entries: list[Entry], travellers: int, places: Places, queued_extra: int = 0
+def _messages(groups: list[RouteGroup], travellers: int, places: Places, max_options: int,
+              queued: dict[str, int]) -> tuple[str, str]:
+    rendered = [
+        _render_group(g, travellers, places, max_options, queued.get(g.destination, 0))
+        for g in groups
+    ]
+    text = "\n\n" + ("\n\n" + "-" * 40 + "\n\n").join(t for t, _ in rendered)
+    return text, "".join(h for _, h in rendered)
+
+
+def _deals_heading(n: int, k: int, travellers: int) -> str:
+    return f"{_plural(n, 'deal')} to {_plural(k, 'destination')} for {travellers} traveller(s)"
+
+
+# ---- emails ----------------------------------------------------------------------------------
+
+def instant_alert_message(
+    entries: list[Entry], travellers: int, places: Places, queued: dict[str, int] | None = None
 ) -> Message:
-    """One instant email for one destination. `queued_extra` options were held back for the digest."""
-    group = group_by_route(entries)[0]
-    total = len(group.entries) + queued_extra
-    if total == 1:
-        subject = subject_for(group.cheapest, places)
+    """One instant email for the whole scan, grouped by destination.
+
+    `queued` maps destination -> options held back for the digest (mentioned, not shown).
+    """
+    queued = queued or {}
+    groups = group_by_route(entries)
+    n, k = len(entries), len(groups)
+    if k == 1:
+        g = groups[0]
+        total = len(g.entries) + queued.get(g.destination, 0)
+        if total == 1:
+            subject = subject_for(g.cheapest, places)
+        else:
+            subject = f"🚨 {places.name(g.destination)} {_from_phrase(g)}, {_plural(total, 'option')}"
     else:
-        subject = f"🚨 {places.name(group.destination)} {_from_phrase(group)}, {_options(total)}"
-    plural = "s" if queued_extra != 1 else ""
-    note = f"{queued_extra} more option{plural} will be in the daily digest." if queued_extra else None
-    text, html = _render_group(group, travellers, places, len(group.entries), note)
-    return Message(subject=subject, text=text + "\n\n" + WARNING, html=_wrap_html(html))
+        names = ", ".join(f"{places.name(g.destination)} {_from_phrase(g)}" for g in groups[:3])
+        more = f" +{k - 3} more" if k > 3 else ""
+        subject = f"🚨 {_plural(n, 'deal')}: {names}{more}"
+    text, html = _messages(groups, travellers, places, max(len(g.entries) for g in groups), queued)
+    head = _deals_heading(n, k, travellers)
+    return Message(
+        subject=subject,
+        text=head + text + "\n\n" + WARNING,
+        html=_wrap_html(f"<h1 style='font-size:20px'>{escape(head)}</h1>" + html),
+    )
 
 
 def instant_message(deal: Deal, travellers: int, places: Places, google_url: str | None) -> Message:
-    return instant_route_message([(deal, google_url)], travellers, places)
+    return instant_alert_message([(deal, google_url)], travellers, places)
 
 
 def digest_message(
@@ -255,15 +312,14 @@ def digest_message(
 ) -> Message:
     groups = group_by_route(deals)
     n, k = len(deals), len(groups)
-    subject = f"✈️ Digest: {n} deal{'s' if n != 1 else ''} to {k} destination{'s' if k != 1 else ''} ({date_label})"
+    subject = f"✈️ Digest: {_plural(n, 'deal')} to {_plural(k, 'destination')} ({date_label})"
     best = groups[0]
     if best.best_saving:
         subject += f", best {places.name(best.destination)} {best.best_saving:.0f}% off"
-    rendered = [_render_group(g, travellers, places, max_options, None) for g in groups]
-    text = "\n\n---\n\n".join(t for t, _ in rendered) + "\n\n" + WARNING
-    heading = (
-        f"<h1 style='font-size:20px'>{n} deal{'s' if n != 1 else ''} to {k} "
-        f"destination{'s' if k != 1 else ''} for {travellers} traveller(s)</h1>"
+    text, html = _messages(groups, travellers, places, max_options, {})
+    head = _deals_heading(n, k, travellers)
+    return Message(
+        subject=subject,
+        text=head + text + "\n\n" + WARNING,
+        html=_wrap_html(f"<h1 style='font-size:20px'>{escape(head)}</h1>" + html),
     )
-    html = _wrap_html(heading + "".join(h for _, h in rendered))
-    return Message(subject=subject, text=text, html=html)
