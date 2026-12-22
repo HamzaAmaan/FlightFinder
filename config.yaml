@@ -47,8 +47,9 @@ schedule:
   max_runtime_seconds: 100    # stop scanning to stay in the GitHub free-minutes budget
 
 email:
-  max_instant_per_run: 10     # extra instant deals roll into the digest
+  max_instant_per_run: 10     # instant emails per scan (one per destination); extras roll into the digest
   max_digest_deals: 40
+  max_options_per_route: 10   # deals to the same destination are grouped; show at most this many each
 
 provider:
   results_per_query: 500

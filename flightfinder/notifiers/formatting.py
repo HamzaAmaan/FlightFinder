@@ -153,25 +153,117 @@ def _wrap_html(body: str) -> str:
     )
 
 
+Entry = tuple[Deal, str | None]  # (deal, Google Flights URL)
+
+
+@dataclass
+class RouteGroup:
+    """All deals to one destination, from any origin, cheapest first."""
+
+    destination: str
+    entries: list[Entry]
+
+    @property
+    def cheapest(self) -> Deal:
+        return self.entries[0][0]
+
+    @property
+    def best_saving(self) -> float:
+        return max((d.saving_pct or 0) for d, _ in self.entries)
+
+
+def group_by_route(entries: list[Entry]) -> list[RouteGroup]:
+    """Group by destination. Groups are ordered by best saving, then cheapest price."""
+    buckets: dict[str, list[Entry]] = {}
+    for deal, url in entries:
+        buckets.setdefault(deal.offer.destination, []).append((deal, url))
+    groups = [
+        RouteGroup(dest, sorted(items, key=lambda e: (e[0].price_pp, e[0].offer.depart_date)))
+        for dest, items in buckets.items()
+    ]
+    groups.sort(key=lambda g: (-g.best_saving, g.cheapest.price_pp))
+    return groups
+
+
+def _from_phrase(group: RouteGroup) -> str:
+    d = group.cheapest
+    pct = f" ({d.saving_pct:.0f}% off)" if d.saving_pct is not None else ""
+    return f"from {money(d.price_pp, d.offer.currency)}pp{pct}"
+
+
+def _options(n: int) -> str:
+    return f"{n} option{'s' if n != 1 else ''}"
+
+
+def _group_heading(group: RouteGroup, places: Places, total: int) -> str:
+    return f"{places.name(group.destination)}: {_from_phrase(group)}, {_options(total)}"
+
+
+def _overflow_line(extra: list[Entry]) -> str:
+    cheapest = min(extra, key=lambda e: e[0].price_pp)[0]
+    n = len(extra)
+    price = money(cheapest.price_pp, cheapest.offer.currency)
+    return f"…and {n} more option{'s' if n != 1 else ''} from {price}pp"
+
+
+def _render_group(
+    group: RouteGroup, travellers: int, places: Places, max_options: int, extra_note: str | None
+) -> tuple[str, str]:
+    """Plain-text and HTML for one route group."""
+    shown, extra = group.entries[:max_options], group.entries[max_options:]
+    total = len(group.entries)
+    parts = [_details(d, travellers, places, u) for d, u in shown]
+    heading = _group_heading(group, places, total)
+    notes = []
+    if extra:
+        notes.append(_overflow_line(extra))
+    if extra_note:
+        notes.append(extra_note)
+    text = "\n\n".join(_deal_text(p) for p in parts)
+    html = "".join(_deal_html(p) for p in parts)
+    if total > 1:
+        text = f"== {heading} ==\n\n{text}"
+        html = f"<h2 style='margin:18px 0 8px'>{escape(heading)}</h2>{html}"
+    if notes:
+        text += "\n" + "\n".join(notes)
+        html += "".join(f"<p style='color:#555'>{escape(n)}</p>" for n in notes)
+    return text, html
+
+
+def instant_route_message(
+    entries: list[Entry], travellers: int, places: Places, queued_extra: int = 0
+) -> Message:
+    """One instant email for one destination. `queued_extra` options were held back for the digest."""
+    group = group_by_route(entries)[0]
+    total = len(group.entries) + queued_extra
+    if total == 1:
+        subject = subject_for(group.cheapest, places)
+    else:
+        subject = f"🚨 {places.name(group.destination)} {_from_phrase(group)}, {_options(total)}"
+    plural = "s" if queued_extra != 1 else ""
+    note = f"{queued_extra} more option{plural} will be in the daily digest." if queued_extra else None
+    text, html = _render_group(group, travellers, places, len(group.entries), note)
+    return Message(subject=subject, text=text + "\n\n" + WARNING, html=_wrap_html(html))
+
+
 def instant_message(deal: Deal, travellers: int, places: Places, google_url: str | None) -> Message:
-    d = _details(deal, travellers, places, google_url)
-    return Message(
-        subject=subject_for(deal, places),
-        text=_deal_text(d) + "\n\n" + WARNING,
-        html=_wrap_html(_deal_html(d)),
-    )
+    return instant_route_message([(deal, google_url)], travellers, places)
 
 
 def digest_message(
-    deals: list[tuple[Deal, str | None]], travellers: int, places: Places, date_label: str
+    deals: list[Entry], travellers: int, places: Places, date_label: str, max_options: int = 10
 ) -> Message:
-    n = len(deals)
-    best = max(deals, key=lambda x: x[0].saving_pct or 0)[0]
-    subject = f"✈️ Digest: {n} deal{'s' if n != 1 else ''} ({date_label})"
-    if best.saving_pct:
-        subject += f", best {places.name(best.offer.destination)} {best.saving_pct:.0f}% off"
-    parts = [_details(d, travellers, places, g) for d, g in deals]
-    text = "\n\n---\n\n".join(_deal_text(p) for p in parts) + "\n\n" + WARNING
-    heading = f"<h2>{n} deal{'s' if n != 1 else ''} for {travellers} traveller(s)</h2>"
-    html = _wrap_html(heading + "".join(_deal_html(p) for p in parts))
+    groups = group_by_route(deals)
+    n, k = len(deals), len(groups)
+    subject = f"✈️ Digest: {n} deal{'s' if n != 1 else ''} to {k} destination{'s' if k != 1 else ''} ({date_label})"
+    best = groups[0]
+    if best.best_saving:
+        subject += f", best {places.name(best.destination)} {best.best_saving:.0f}% off"
+    rendered = [_render_group(g, travellers, places, max_options, None) for g in groups]
+    text = "\n\n---\n\n".join(t for t, _ in rendered) + "\n\n" + WARNING
+    heading = (
+        f"<h1 style='font-size:20px'>{n} deal{'s' if n != 1 else ''} to {k} "
+        f"destination{'s' if k != 1 else ''} for {travellers} traveller(s)</h1>"
+    )
+    html = _wrap_html(heading + "".join(h for _, h in rendered))
     return Message(subject=subject, text=text, html=html)

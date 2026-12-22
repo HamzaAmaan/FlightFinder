@@ -100,11 +100,31 @@ def test_notifier_failure_keeps_deal_for_digest():
     assert res.instant_sent == 0 and res.queued == 1 and res.errors
 
 
-def test_instant_cap_rolls_into_digest():
-    offers = [make_offer(dest="MAD", price=30 + i, days_out=40 + i) for i in range(4)]
+def test_instant_cap_counts_emails_and_rolls_into_digest():
+    store = Store()
+    offers = [make_offer(dest=dst, price=20 + i, days_out=40 + i) for i, dst in enumerate(["MAD", "ROM", "ATH"])]
     cfg = Config(email={"max_instant_per_run": 1})
-    res, _, n = run(offers, config=cfg, now=NOW.replace(hour=6))
-    assert res.instant_sent == 1 and res.queued == 3
+    res, _, n = run(offers, store=store, config=cfg, now=NOW.replace(hour=6))
+    assert res.instant_emails == 1 and res.instant_sent == 1 and res.queued == 2 and len(n.sent) == 1
+
+
+def test_same_destination_from_several_airports_is_one_email():
+    origins = ["MAN", "STN", "BHX"]
+    # Under the £25 instant ceiling, so all three are instant without needing price history.
+    offers = [make_offer(origin=o, dest="MAD", price=20 + i, days_out=40 + i) for i, o in enumerate(origins)]
+    res, store, n = run(offers, store=Store(), now=NOW.replace(hour=6))
+    assert len(n.sent) == 1 and res.instant_emails == 1 and res.instant_sent == 3 and res.queued == 0
+    assert n.sent[0].subject == "🚨 Madrid from £20pp, 3 options"
+    assert all(code in n.sent[0].text for code in ("MAN", "STN", "BHX"))
+
+
+def test_options_beyond_route_cap_go_to_digest():
+    offers = [make_offer(dest="MAD", price=30 + i, days_out=40 + i) for i in range(4)]
+    cfg = Config(email={"max_options_per_route": 2})
+    res, store, n = run(offers, config=cfg, now=NOW.replace(hour=6))
+    assert len(n.sent) == 1 and res.instant_sent == 2 and res.queued == 2
+    assert "4 options" in n.sent[0].subject and "2 more options will be in the daily digest." in n.sent[0].text
+    assert len(store.pending_alerts()) == 2
 
 
 def test_dry_run_writes_nothing():

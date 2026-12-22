@@ -12,7 +12,7 @@ from flightfinder.detector import detect, reprice
 from flightfinder.filters import apply_filters
 from flightfinder.models import Deal, deal_from_dict, deal_to_dict
 from flightfinder.notifiers.email import Notifier
-from flightfinder.notifiers.formatting import digest_message, instant_message
+from flightfinder.notifiers.formatting import digest_message, group_by_route, instant_route_message
 from flightfinder.places import Places
 from flightfinder.providers.base import Provider, Verifier, past
 from flightfinder.store import Store
@@ -29,6 +29,7 @@ class ScanResult:
     unverified: int = 0
     rejected: int = 0
     instant_sent: int = 0
+    instant_emails: int = 0
     queued: int = 0
     digest_sent: int = 0
     errors: list[str] = field(default_factory=list)
@@ -38,7 +39,8 @@ class ScanResult:
         return (
             f"fetched={self.offers_fetched} kept={self.offers_kept} deals={self.deals_found} "
             f"verified={self.verified} unverified={self.unverified} rejected={self.rejected} "
-            f"instant_sent={self.instant_sent} queued={self.queued} digest_sent={self.digest_sent} "
+            f"instant_sent={self.instant_sent} instant_emails={self.instant_emails} "
+            f"queued={self.queued} digest_sent={self.digest_sent} "
             f"errors={len(self.errors)}"
         )
 
@@ -118,21 +120,30 @@ def run_scan(
 
     store.record_offers(kept, now)
 
-    instant_ids = {id(d) for d in [d for d in deals if d.instant][: config.email.max_instant_per_run]}
-    for deal in deals:
-        url = urls.get(deal.offer.key)
-        payload = deal_to_dict(deal, url)
-        if id(deal) in instant_ids and notifier is not None:
+    # One instant email per destination. Options beyond the per-route cap, routes beyond the
+    # per-run email cap, and anything whose email fails all go to the daily digest instead.
+    sent: set[int] = set()
+    if notifier is not None:
+        max_opts = config.email.max_options_per_route
+        groups = group_by_route([(d, urls.get(d.offer.key)) for d in deals if d.instant])
+        for group in groups[: config.email.max_instant_per_run]:
+            shown, extra = group.entries[:max_opts], group.entries[max_opts:]
             try:
-                notifier.send(instant_message(deal, config.travellers, places, url))
-            except Exception as exc:  # noqa: BLE001 - keep the deal for the digest instead
-                log.error("instant email failed for %s: %s", deal.offer.key, exc)
+                notifier.send(instant_route_message(shown, config.travellers, places, len(extra)))
+            except Exception as exc:  # noqa: BLE001 - keep the deals for the digest instead
+                log.error("instant email failed for %s: %s", group.destination, exc)
                 result.errors.append(f"instant email failed: {exc}")
-            else:
-                store.add_alert(deal.offer, "instant", "sent", now, payload)
-                result.instant_sent += 1
                 continue
-        store.add_alert(deal.offer, "digest", "pending", now, payload)
+            result.instant_emails += 1
+            for deal, url in shown:
+                store.add_alert(deal.offer, "instant", "sent", now, deal_to_dict(deal, url))
+                sent.add(id(deal))
+                result.instant_sent += 1
+
+    for deal in deals:
+        if id(deal) in sent:
+            continue
+        store.add_alert(deal.offer, "digest", "pending", now, deal_to_dict(deal, urls.get(deal.offer.key)))
         result.queued += 1
 
     if notifier is not None:
@@ -173,7 +184,8 @@ def maybe_send_digest(
             best[r["offer_key"]] = (deal, url, r["price_pp"])
     entries = sorted(best.values(), key=lambda e: (-(e[0].saving_pct or 0), e[0].price_pp))
     shown = [(d, u) for d, u, _ in entries[: config.email.max_digest_deals]]
-    notifier.send(digest_message(shown, config.travellers, places, f"{local:%a %d %b}"))
+    label = f"{local:%a %d %b}"
+    notifier.send(digest_message(shown, config.travellers, places, label, config.email.max_options_per_route))
     store.mark_sent([r["id"] for r in rows], now)
     store.set_meta("last_digest_date", local.date().isoformat())
     return len(shown)

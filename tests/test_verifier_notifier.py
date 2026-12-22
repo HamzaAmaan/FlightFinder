@@ -8,7 +8,14 @@ from flightfinder.config import Config, ConfigError, Secrets
 from flightfinder.detector import evaluate
 from flightfinder.models import Verification
 from flightfinder.notifiers.email import GmailNotifier
-from flightfinder.notifiers.formatting import digest_message, instant_message, money, subject_for
+from flightfinder.notifiers.formatting import (
+    WARNING,
+    digest_message,
+    instant_message,
+    instant_route_message,
+    money,
+    subject_for,
+)
 from flightfinder.places import Places
 from flightfinder.providers.google_flights import GoogleFlightsVerifier, run_with_timeout
 from flightfinder.store import RouteStats
@@ -81,7 +88,37 @@ def test_unverified_shows_cached_price_only():
 
 def test_digest_message():
     m = digest_message([(deal(), None), (deal(30), "https://g")], 2, PLACES, "Mon 05 Jan")
-    assert "2 deals" in m.subject and m.text.count("per person") == 2 and "---" in m.text
+    assert "2 deals to 1 destination" in m.subject and m.text.count("per person") == 2
+    assert "== Madrid: from £30pp (70% off), 2 options ==" in m.text and "---" not in m.text.split(WARNING)[0]
+
+
+def _deal_to(dest, price, origin="MAN", days_out=30):
+    offer = make_offer(origin=origin, dest=dest, price=price, days_out=days_out)
+    return evaluate(offer, RouteStats(100, 20), CFG.detection), None
+
+
+def test_digest_groups_by_destination_across_origins_and_caps_options():
+    places = Places({"MAD": ["Madrid", "ES"], "ROM": ["Rome", "IT"]})
+    entries = [_deal_to("MAD", 45, "MAN"), _deal_to("MAD", 38, "STN", 40), _deal_to("ROM", 20),
+               _deal_to("MAD", 50, "BHX", 50), _deal_to("MAD", 55, "LGW", 60)]
+    m = digest_message(entries, 2, places, "Mon 05 Jan", max_options=2)
+    assert "5 deals to 2 destinations" in m.subject and "best Rome 80% off" in m.subject
+    text = m.text
+    assert text.index("Rome") < text.index("== Madrid")  # best saving first
+    assert "== Madrid: from £38pp (62% off), 4 options ==" in text
+    madrid = text[text.index("== Madrid"):]
+    assert madrid.index("STN") < madrid.index("MAN to Madrid")  # cheapest option first
+    assert "…and 2 more options from £50pp" in text and "BHX to Madrid" not in text
+    assert "== Rome" not in text  # single-option routes don't get a group heading
+    assert "<h2" in m.html and "Madrid: from £38pp" in m.html
+
+
+def test_instant_route_message_subject():
+    single = instant_route_message([_deal_to("MAD", 38)], 2, PLACES)
+    assert single.subject == "🚨 Madrid £38pp (62% off) from MAN"
+    multi = instant_route_message([_deal_to("MAD", 40), _deal_to("MAD", 38, "STN")], 2, PLACES, queued_extra=1)
+    assert multi.subject == "🚨 Madrid from £38pp (62% off), 3 options"
+    assert "1 more option will be in the daily digest." in multi.text
 
 
 class FakeSMTP:
