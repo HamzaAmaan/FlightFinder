@@ -32,6 +32,7 @@ class ScanResult:
     instant_emails: int = 0
     queued: int = 0
     digest_sent: int = 0
+    monthly_resend: bool = False  # sent-deal memory was cleared this scan (email.resend_day)
     errors: list[str] = field(default_factory=list)
     deals: list[Deal] = field(default_factory=list)
 
@@ -41,7 +42,7 @@ class ScanResult:
             f"verified={self.verified} unverified={self.unverified} rejected={self.rejected} "
             f"instant_sent={self.instant_sent} instant_emails={self.instant_emails} "
             f"queued={self.queued} digest_sent={self.digest_sent} "
-            f"errors={len(self.errors)}"
+            f"monthly_resend={'yes' if self.monthly_resend else 'no'} errors={len(self.errors)}"
         )
 
 
@@ -84,6 +85,37 @@ def _verify_deals(
     return out
 
 
+RESEND_META_KEY = "last_resend_month"
+
+
+def resend_due(config: Config, store: Store, now: datetime) -> bool:
+    """True on the first scan on or after email.resend_day in a month it hasn't run yet."""
+    day = config.email.resend_day
+    if day is None:
+        return False
+    local = now.astimezone(config.tz)
+    last = store.get_meta(RESEND_META_KEY)
+    return local.day >= day and last is not None and last != f"{local:%Y-%m}"
+
+
+def apply_monthly_resend(config: Config, store: Store, now: datetime) -> bool:
+    """Clear the sent-deal memory when due. Returns True if it was cleared.
+
+    The very first time (no record yet) it only records the current month, so turning this on or
+    upgrading doesn't immediately re-send everything.
+    """
+    month = f"{now.astimezone(config.tz):%Y-%m}"
+    if store.get_meta(RESEND_META_KEY) is None:
+        store.set_meta(RESEND_META_KEY, month)
+        return False
+    if not resend_due(config, store, now):
+        return False
+    cleared = store.clear_sent_alerts()
+    store.set_meta(RESEND_META_KEY, month)
+    log.info("monthly re-send: forgot %d sent deals; current deals will be emailed again", cleared)
+    return True
+
+
 def plan_instant(entries: list[Entry], config: Config) -> tuple[list[Entry], dict[str, int]]:
     """Pick which instant deals go in this scan's email.
 
@@ -98,6 +130,18 @@ def plan_instant(entries: list[Entry], config: Config) -> tuple[list[Entry], dic
     shown = [e for g in groups for e in g.entries[:max_opts]]
     queued = {g.destination: len(g.entries) - max_opts for g in groups if len(g.entries) > max_opts}
     return shown, queued
+
+
+def _pending_only(store: Store):
+    """best_alerted_price as if sent alerts were already cleared (pending digest deals still count)."""
+
+    def lookup(key: str) -> float | None:
+        row = store.conn.execute(
+            "SELECT MIN(price_pp) AS p FROM alerts WHERE offer_key=? AND status='pending'", (key,)
+        ).fetchone()
+        return row["p"] if row and row["p"] is not None else None
+
+    return lookup
 
 
 def run_scan(
@@ -115,8 +159,14 @@ def run_scan(
     deadline = start + config.schedule.max_runtime_seconds
     today = now.astimezone(config.tz).date()
 
-    if not dry_run:
+    best_alerted = store.best_alerted_price
+    if dry_run:
+        if resend_due(config, store, now):  # show what the re-send would send, without changing anything
+            result.monthly_resend = True
+            best_alerted = _pending_only(store)
+    else:
         store.expire_pending(today.isoformat())
+        result.monthly_resend = apply_monthly_resend(config, store, now)
 
     offers = provider.fetch_offers(config, deadline)
     result.offers_fetched = len(offers)
@@ -124,7 +174,7 @@ def run_scan(
     result.offers_kept = len(kept)
 
     stats = store.route_stats(now, config.detection.history_days)
-    deals = detect(kept, stats, config.detection, store.best_alerted_price)
+    deals = detect(kept, stats, config.detection, best_alerted)
     for deal in deals:
         deal.preferred_length = is_preferred_length(deal.offer, config)
     result.deals_found = len(deals)

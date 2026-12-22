@@ -1,5 +1,5 @@
 import json
-from datetime import timedelta
+from datetime import UTC, timedelta
 
 from conftest import NOW, make_offer
 
@@ -218,3 +218,68 @@ def test_preferred_length_marked_listed_first_and_kept_in_digest():
     assert "★ preferred length" in text and "★ preferred length" in n.sent[0].html
     pref = next(d for d in res.deals if d.preferred_length)
     assert deal_from_dict(deal_to_dict(pref))[0].preferred_length is True
+
+
+# ---- monthly re-send (email.resend_day) ----------------------------------------------------
+
+def test_monthly_resend_due_logic():
+    from datetime import datetime
+
+    from flightfinder.scanner import RESEND_META_KEY, apply_monthly_resend, resend_due
+
+    cfg = Config(email={"resend_day": 3})
+    s = Store()
+    jan5 = datetime(2027, 1, 5, 9, tzinfo=UTC)
+    # first ever run: only records the month, clears nothing
+    s.add_alert(make_offer(), "instant", "sent", jan5, {})
+    assert apply_monthly_resend(cfg, s, jan5) is False and s.get_meta(RESEND_META_KEY) == "2027-01"
+    assert s.best_alerted_price(make_offer().key) is not None
+    # same month: not due
+    assert resend_due(cfg, s, datetime(2027, 1, 28, tzinfo=UTC)) is False
+    # next month before the day: not due; on/after the day: due, once
+    assert resend_due(cfg, s, datetime(2027, 2, 2, 23, tzinfo=UTC)) is False
+    feb3 = datetime(2027, 2, 3, 0, 30, tzinfo=UTC)
+    assert resend_due(cfg, s, feb3) is True
+    assert apply_monthly_resend(cfg, s, feb3) is True
+    assert s.best_alerted_price(make_offer().key) is None and s.get_meta(RESEND_META_KEY) == "2027-02"
+    assert apply_monthly_resend(cfg, s, feb3.replace(hour=5)) is False
+    # a month whose day was missed entirely is still done later in that month
+    assert resend_due(cfg, s, datetime(2027, 3, 20, tzinfo=UTC)) is True
+    # off
+    assert resend_due(Config(email={"resend_day": None}), s, datetime(2027, 4, 9, tzinfo=UTC)) is False
+
+
+def test_monthly_resend_uses_local_time():
+    from datetime import datetime
+
+    from flightfinder.scanner import RESEND_META_KEY, resend_due
+
+    s = Store()
+    s.set_meta(RESEND_META_KEY, "2027-06")
+    cfg = Config(email={"resend_day": 1})  # Europe/London, BST in summer (UTC+1)
+    assert resend_due(cfg, s, datetime(2027, 6, 30, 23, 30, tzinfo=UTC)) is True  # 00:30 on 1 July in London
+    assert resend_due(cfg, s, datetime(2027, 6, 30, 22, 30, tzinfo=UTC)) is False
+
+
+def test_monthly_resend_end_to_end_keeps_history_and_pending():
+    from flightfinder.scanner import RESEND_META_KEY
+
+    cheap = make_offer(dest="MAD", price=40, days_out=60)
+    res, store, n = run([cheap], verifier=FakeVerifier())
+    assert res.instant_sent == 1 and store.get_meta(RESEND_META_KEY) == "2027-01"
+    history_before = store.conn.execute("SELECT COUNT(*) FROM observations").fetchone()[0]
+    # later the same month: deduped, no instant email
+    res2, _, n2 = run([cheap], store=store, now=NOW + timedelta(days=10))
+    assert res2.deals_found == 0 and not res2.monthly_resend and res2.instant_emails == 0
+    # 1 Feb: forgotten and re-sent; history and pending digest deals kept
+    feb1 = NOW.replace(month=2, day=1, hour=10)
+    dry, _, _ = run([cheap], store=store, now=feb1, dry=True)
+    assert dry.monthly_resend and dry.deals_found == 1 and store.get_meta(RESEND_META_KEY) == "2027-01"
+    res3, _, n3 = run([cheap], store=store, now=feb1)
+    assert res3.monthly_resend and res3.instant_sent == 1 and len(n3.sent) == 1
+    assert store.get_meta(RESEND_META_KEY) == "2027-02"
+    assert store.conn.execute("SELECT COUNT(*) FROM observations").fetchone()[0] >= history_before
+    # same day, later scan: not re-sent again
+    res4, _, n4 = run([cheap], store=store, now=feb1 + timedelta(hours=1))
+    assert not res4.monthly_resend and res4.deals_found == 0
+    assert "monthly_resend=yes" in res3.summary() and "monthly_resend=no" in res4.summary()

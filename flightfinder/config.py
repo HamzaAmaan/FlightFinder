@@ -298,6 +298,16 @@ def parse_distance_ceilings(items: list[str]) -> dict:
     return {"enabled": True, "bands": bands}
 
 
+def parse_resend_day(items: list[str]) -> int | None:
+    """['1'] -> 1, ['off'] -> None. Range is checked by the config model (1-28)."""
+    value = " ".join(items).strip().lower()
+    if value in {"off", "false", "none", "disabled", "0"}:
+        return None
+    if not value.isdigit():
+        raise ConfigError(f"RESEND_DAY: '{value}' should be a day of the month from 1 to 28, or off")
+    return int(value)
+
+
 class Detection(_Base):
     min_saving_pct: float = Field(40, gt=0, lt=100)
     instant_saving_pct: float = Field(60, gt=0, lt=100)
@@ -357,6 +367,9 @@ class EmailSettings(_Base):
     # Deals in the daily digest. None (unset) = no limit.
     max_digest_deals: int | None = Field(None, ge=1)
     max_options_per_route: int = Field(10, ge=1)  # date/airport options shown per destination
+    # Day of the month (1-28) on which deals already sent are forgotten so current deals are
+    # emailed again. Runs once per month on the first scan on or after this day. None = off.
+    resend_day: int | None = Field(1, ge=1, le=28)
 
 
 class ProviderSettings(_Base):
@@ -445,7 +458,10 @@ MAP_OVERRIDES = {
     "ROUTE_NIGHTS": ("trip", "route_nights"),  # CMB=6,5-8;PKR=14,13-16 (values contain commas)
 }
 # Price ceilings by distance: KM=CEILING/INSTANT;...;max=CEILING/INSTANT, or "off".
-SPECIAL_OVERRIDES = {"DISTANCE_CEILINGS": ("detection", "distance_bands")}
+SPECIAL_OVERRIDES = {
+    "DISTANCE_CEILINGS": ("detection", "distance_bands"),
+    "RESEND_DAY": ("email", "resend_day"),  # 1-28, or "off"
+}
 SEMICOLON_SEPARATED = {"ROUTE_NIGHTS", "DISTANCE_CEILINGS"}
 
 
@@ -482,7 +498,9 @@ def _apply_overrides(raw: dict) -> None:
     for name, items in active_overrides().items():
         if name in SPECIAL_OVERRIDES:
             section, key = SPECIAL_OVERRIDES[name]
-            value: object = parse_distance_ceilings(items)
+            value: object = (
+                parse_resend_day(items) if name == "RESEND_DAY" else parse_distance_ceilings(items)
+            )
         elif name in MAP_OVERRIDES:
             section, key = MAP_OVERRIDES[name]
             value = parse_pairs(name, items)

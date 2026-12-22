@@ -30,6 +30,7 @@ GitHub Actions (hourly)
   - [Destination and country codes](#destination-and-country-codes)
   - [Trip length per destination (`route_nights`)](#trip-length-per-destination-route_nights)
   - [Price ceilings by distance (`distance_bands`)](#price-ceilings-by-distance-distance_bands)
+  - [Monthly re-send (`resend_day`)](#monthly-re-send-resend_day)
 - [Alerts on your phone](#alerts-on-your-phone)
 - [Project layout](#project-layout)
 - [Previewing email changes](#previewing-email-changes)
@@ -128,6 +129,9 @@ The database holds price history, which alerts were already sent, and deals wait
 - **Alerts only, keeping price history (local):**
   `sqlite3 data/flightfinder.db "DELETE FROM alerts; DELETE FROM meta WHERE key IN ('last_digest_date','last_scan_at');"`
 
+If you only want old deals emailed again, you don't need to reset: the monthly re-send does that on
+`resend_day` (see [Monthly re-send](#monthly-re-send-resend_day)).
+
 After a full reset you'll get alerts again for deals you've already seen, and the "% below usual"
 rule needs a few days of scans to rebuild history. Until then only the price ceilings fire.
 
@@ -160,8 +164,9 @@ hourly `data` branch push counts as activity in any case.
 | `detection.instant_ceiling_pp` | 25 | Email immediately at or under this price per person, when the distance is unknown or bands are off. |
 | `detection.distance_bands` | on, 4 bands | Price ceilings by flight distance. See [Price ceilings by distance](#price-ceilings-by-distance-distance_bands). |
 | `detection.route_ceilings` | `{}` | Price per person ceilings per destination, route or country, e.g. `{JFK: 250, JP: 400, MAN-BKK: 300}`. Keys work like `route_nights` keys (see [Destination and country codes](#destination-and-country-codes)). |
-| `detection.realert_drop` | 10 | Re-send the same trip only if it falls by this much per person. |
+| `detection.realert_drop` | 10 | Re-send the same trip only if it falls by this much per person (or on the monthly re-send day). |
 | `verification.*` | on, 8 per run | Google Flights check settings. |
+| `email.resend_day` | 1 | Day of the month (1-28) when every deal still being found is emailed again. `null` = off. See [Monthly re-send](#monthly-re-send-resend_day). |
 | `email.max_options_per_route` | 10 | Deals to the same destination (any of your airports) are grouped under one heading, with a dates/price summary and then full details. Shows at most this many options per destination. |
 | `email.max_digest_deals` | unset | Set this to cap how many deals the daily digest includes (best savings kept). Unset means no cap. |
 | `email.max_instant_per_run` | unset | Each scan sends at most one instant email. Set this to cap how many destinations it includes (the rest go to the digest). Unset means no cap. |
@@ -179,6 +184,7 @@ them under Settings > Secrets and variables > Actions > **Variables** (not Secre
 | `ROUTE_CEILINGS` | `JFK=250,JP=400,MAN-BKK=300` | `detection.route_ceilings` (the whole mapping) |
 | `ROUTE_NIGHTS` | `CMB=6,5-8;PKR=14,13-16` | `trip.route_nights` (the whole mapping) |
 | `DISTANCE_CEILINGS` | `1500=50/25;4000=120/60;8000=250/150;max=400/250` or `off` | `detection.distance_bands` |
+| `RESEND_DAY` | `1`, `15` or `off` | `email.resend_day` |
 
 Use comma-separated codes: 3 letters for an airport or city, 2 letters for a country. For
 `ROUTE_CEILINGS`, each item is `KEY=PRICE` (keys as in
@@ -363,6 +369,30 @@ Set it to `off` to turn distance bands off. Every trip then uses `ceiling_pp` an
 
 A trip exactly on an edge (e.g. 1,500 km) falls in the band above.
 
+### Monthly re-send (`resend_day`)
+Normally a deal is emailed once and not again unless it gets at least `realert_drop` (£10) per
+person cheaper. Once a month, FlightFinder forgets which deals it has sent, so every deal still being
+found is emailed again. That's useful for deals you skipped but might book now.
+
+**How it works:**
+- It happens on the first scan on or after `email.resend_day` (default the 1st), in your
+  `schedule.timezone`. It runs only once per month. If GitHub skips a scan, the next scan that day or
+  later does it.
+- Only the "already sent" list is cleared. Price history stays, so the "% below usual" rule keeps
+  working, and deals already waiting for the digest stay queued.
+- Re-sent deals arrive as normal: big ones in the instant email, the rest in that day's digest. Expect
+  a bigger instant email that day.
+- Only deals found in that scan are re-sent. Fares that have gone up or disappeared aren't, and trips
+  that have already departed are never included.
+- Days 29 to 31 aren't allowed because not every month has them.
+- The first scan after this feature is deployed (or after a database reset) only records the current
+  month. It doesn't re-send everything straight away. The first re-send is on `resend_day` next month.
+- `python -m flightfinder scan --dry-run` on a re-send day lists the deals that would be re-sent,
+  without changing anything. The summary line shows `monthly_resend=yes`.
+
+**Changing or turning it off:** set `resend_day` in `config.yaml` (e.g. `15`, or `null` for off),
+or set the `RESEND_DAY` GitHub variable (`15`, or `off`). An empty variable uses `config.yaml`.
+
 **Changing the schedule:** the cron line in `.github/workflows/scan.yml` controls how often GitHub
 starts a run. `scan_interval_minutes` stops runs from scanning more often than you want. To scan
 every 30 minutes, set the cron to `*/30 * * * *` and `scan_interval_minutes: 30`, but watch the
@@ -421,8 +451,10 @@ ruff check .
   can be disabled with `verification.enabled: false`.
 - No deals for days: check `stats` for tracked routes. If it's empty, the API returned nothing;
   rerun `scripts/spike.py`.
-- A deal you've already been emailed isn't sent again (it only re-sends after a drop of
-  `realert_drop` per person), or you want to start over after changing settings: reset the
+- A deal you've already been emailed isn't sent again. It only re-sends after a drop of
+  `realert_drop` per person, or on the monthly re-send day (see
+  [Monthly re-send](#monthly-re-send-resend_day)). To get everything again now, or to start over
+  after changing settings, reset the
   database. See [4.1 Resetting the database](#41-resetting-the-database). On GitHub that means
   deleting the `data` branch while no scan is running.
 - Getting repeat alerts for deals you've already seen, or the "% below usual" rule never applies:

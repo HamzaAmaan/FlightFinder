@@ -75,6 +75,7 @@ def no_overrides(monkeypatch):
     monkeypatch.delenv("ROUTE_CEILINGS", raising=False)
     monkeypatch.delenv("ROUTE_NIGHTS", raising=False)
     monkeypatch.delenv("DISTANCE_CEILINGS", raising=False)
+    monkeypatch.delenv("RESEND_DAY", raising=False)
     return monkeypatch
 
 
@@ -303,3 +304,29 @@ def test_distance_ceilings_var(tmp_path, no_overrides):
 def test_yaml_disable_keeps_bands(tmp_path, no_overrides):
     c = load_config(_write(tmp_path, {"detection": {"distance_bands": {"enabled": False}}}))
     assert c.detection.distance_bands.enabled is False and len(c.detection.distance_bands.bands) == 4
+
+
+# ---- email.resend_day / RESEND_DAY ---------------------------------------------------------
+
+def test_resend_day_default_and_validation(tmp_path, no_overrides):
+    assert Config().email.resend_day == 1
+    assert load_config(_write(tmp_path, {"email": {"resend_day": None}})).email.resend_day is None
+    assert load_config(_write(tmp_path, {"email": {"resend_day": 28}})).email.resend_day == 28
+    for bad in (0, 29, 31, "x"):
+        with pytest.raises(ConfigError):
+            load_config(_write(tmp_path, {"email": {"resend_day": bad}}))
+
+
+def test_resend_day_var(tmp_path, no_overrides):
+    p = _write(tmp_path, {"email": {"resend_day": 5}})
+    no_overrides.setenv("RESEND_DAY", "")
+    assert load_config(p).email.resend_day == 5
+    no_overrides.setenv("RESEND_DAY", "15")
+    assert load_config(p).email.resend_day == 15
+    for off in ("off", "OFF", "none", "0"):
+        no_overrides.setenv("RESEND_DAY", off)
+        assert load_config(p).email.resend_day is None
+    for bad in ("29", "first", "1st"):
+        no_overrides.setenv("RESEND_DAY", bad)
+        with pytest.raises(ConfigError):
+            load_config(p)

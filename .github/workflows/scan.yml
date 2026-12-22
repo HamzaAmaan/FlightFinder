@@ -41,6 +41,7 @@ jobs:
       ROUTE_CEILINGS: ${{ vars.ROUTE_CEILINGS }}
       ROUTE_NIGHTS: ${{ vars.ROUTE_NIGHTS }}
       DISTANCE_CEILINGS: ${{ vars.DISTANCE_CEILINGS }}
+      RESEND_DAY: ${{ vars.RESEND_DAY }}
     steps:
       # v6+ supports SHA-256 repositories (this repo uses SHA-256 object IDs).
       - uses: actions/checkout@v6

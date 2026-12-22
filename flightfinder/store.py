@@ -160,6 +160,12 @@ class Store:
         self.conn.commit()
         return int(cur.lastrowid)
 
+    def clear_sent_alerts(self) -> int:
+        """Forget which deals were already emailed (pending digest deals and price history stay)."""
+        cur = self.conn.execute("DELETE FROM alerts WHERE status='sent'")
+        self.conn.commit()
+        return cur.rowcount
+
     def pending_alerts(self) -> list[sqlite3.Row]:
         return self.conn.execute(
             "SELECT * FROM alerts WHERE status='pending' ORDER BY created_at"

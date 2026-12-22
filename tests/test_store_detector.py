@@ -259,3 +259,14 @@ def test_places_download_reads_coordinates_and_refreshes_cache_without_them():
     p = Places.load(s, now, Session())
     assert Session.calls == 3
     assert p.coords("NRT") == (35.77, 140.39) and p.coords("BAD") is None and p.coords("TYO") is None
+
+
+def test_clear_sent_alerts_keeps_pending_and_history():
+    s = Store()
+    s.record_offers([make_offer()], NOW)
+    s.add_alert(make_offer(dest="MAD"), "instant", "sent", NOW, {})
+    s.add_alert(make_offer(dest="ROM"), "digest", "pending", NOW, {})
+    assert s.clear_sent_alerts() == 1
+    assert s.best_alerted_price(make_offer(dest="MAD").key) is None
+    assert len(s.pending_alerts()) == 1
+    assert s.conn.execute("SELECT COUNT(*) FROM observations").fetchone()[0] == 1

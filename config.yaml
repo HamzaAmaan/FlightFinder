@@ -66,6 +66,10 @@ email:
   # max_instant_per_run: 10   # cap destinations in each scan's instant email (extras go to the digest).
   #                           # Unset = no cap.
   # max_digest_deals: 40      # cap deals in the daily digest (cheapest/best kept). Unset = no cap.
+  # Day of the month (1-28) when deals already sent are forgotten, so every deal still being found is
+  # emailed again. Runs once a month, on the first scan on or after this day. null = off.
+  # Overridden by the RESEND_DAY GitHub variable (a day, or off).
+  resend_day: 1
   max_options_per_route: 10   # deals to the same destination are grouped; show at most this many each
 
 provider:
