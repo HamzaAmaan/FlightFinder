@@ -15,6 +15,26 @@ GitHub Actions (hourly)
   -> database saved to a `data` branch for the next run
 ```
 
+## Contents
+- [How it works, and what it can't do](#how-it-works-and-what-it-cant-do)
+- [Setup](#setup)
+  1. [Get a Travelpayouts token (free)](#1-get-a-travelpayouts-token-free)
+  2. [Create a Gmail app password](#2-create-a-gmail-app-password)
+  3. [Run it locally first](#3-run-it-locally-first)
+     1. [Corporate laptops (Zscaler or other HTTPS inspection)](#31-corporate-laptops-zscaler-or-other-https-inspection)
+  4. [Deploy on GitHub Actions](#4-deploy-on-github-actions)
+     1. [Resetting the database](#41-resetting-the-database)
+     2. [Free-minutes budget](#42-free-minutes-budget)
+- [Configuration (`config.yaml`)](#configuration-configyaml)
+  - [CI/CD Variables](#cicd-variables)
+  - [Destination and country codes](#destination-and-country-codes)
+  - [Trip length per destination (`route_nights`)](#trip-length-per-destination-route_nights)
+- [Alerts on your phone](#alerts-on-your-phone)
+- [Project layout](#project-layout)
+- [Previewing email changes](#previewing-email-changes)
+- [Tests and lint](#tests-and-lint)
+- [Troubleshooting](#troubleshooting)
+
 ## How it works, and what it can't do
 
 - **Data source:** the Travelpayouts (Aviasales) Data API returns prices from recent user searches,
@@ -67,7 +87,7 @@ python -m flightfinder preview --open      # sample instant + digest emails in p
 > Also check the printed rate-limit headers against the number of calls per scan
 > (`len(origins) x (months_ahead + 1)`, 80 with the defaults).
 
-### Corporate laptops (Zscaler or other HTTPS inspection)
+#### 3.1 Corporate laptops (Zscaler or other HTTPS inspection)
 If you see `CERTIFICATE_VERIFY_FAILED` (for example `Basic Constraints of CA cert not marked critical`),
 your network is re-signing HTTPS traffic. Point FlightFinder at your corporate root CA in `.env`:
 
@@ -96,7 +116,7 @@ it back as a single commit, so the repo doesn't grow. Don't delete that branch u
 reset history. A failed run emails you (if email is working). GitHub also emails the repo owner
 about failed scheduled runs.
 
-### Resetting the database
+#### 4.1 Resetting the database
 The database holds price history, which alerts were already sent, and deals waiting for the digest
 (see `flightfinder/store.py`). To start from scratch:
 
@@ -110,7 +130,7 @@ The database holds price history, which alerts were already sent, and deals wait
 After a full reset you'll get alerts again for deals you've already seen, and the "% below usual"
 rule needs a few days of scans to rebuild history. Until then only the price ceilings fire.
 
-### Free-minutes budget
+#### 4.2 Free-minutes budget
 Private repos get 2,000 free Actions minutes a month. An hourly job is about 720 runs, so each run
 must average under about 2.7 minutes. `schedule.max_runtime_seconds` (default 100) stops scanning
 early to stay inside this. If you're near the limit, scan every 2 hours (edit the cron to
@@ -146,8 +166,9 @@ hourly `data` branch push counts as activity in any case.
 | `schedule.scan_interval_minutes` | 60 | Scans closer together than about 75% of this are skipped. |
 | `schedule.digest_time`, `timezone` | 08:00, Europe/London | Daily digest is sent by the first scan after this time. |
 
-**Overriding settings from GitHub:** set repository variables (not secrets) under Settings >
-Secrets and variables > Actions > **Variables**:
+### CI/CD Variables
+GitHub Actions repository variables can override some `config.yaml` settings without a commit. Set
+them under Settings > Secrets and variables > Actions > **Variables** (not Secrets):
 
 | Variable | Example | Replaces |
 | --- | --- | --- |
@@ -157,13 +178,18 @@ Secrets and variables > Actions > **Variables**:
 | `ROUTE_NIGHTS` | `CMB=6,5-8;PKR=14,13-16` | `trip.route_nights` (the whole mapping) |
 
 Use comma-separated codes: 3 letters for an airport or city, 2 letters for a country. For
-`ROUTE_CEILINGS`, each item is `KEY=PRICE` (key as in the table below), with the price per person
-in your currency.
-For `ROUTE_NIGHTS`, separate routes with `;` and give `PREFERRED,MIN-MAX` nights (see below).
+`ROUTE_CEILINGS`, each item is `KEY=PRICE` (keys as in
+[Destination and country codes](#destination-and-country-codes)), with the price per person in your
+currency. For `ROUTE_NIGHTS`, separate routes with `;` and give `PREFERRED,MIN-MAX` nights (see
+[Trip length per destination](#trip-length-per-destination-route_nights)).
 A variable that is set replaces that setting from
 `config.yaml`. One that is unset or empty leaves `config.yaml` in charge. Changes apply on the next
 run, with no commit needed. Invalid codes fail the run with a clear error. The same names work in
 `.env` locally, and `python -m flightfinder check-config` shows which overrides are active.
+
+`ALERT_RECIPIENTS` can also be a variable instead of a secret. The other credentials
+(`TRAVELPAYOUTS_TOKEN`, `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`) must stay secrets. See
+[4. Deploy on GitHub Actions](#4-deploy-on-github-actions).
 
 ### Destination and country codes
 Destination lists and route keys use two kinds of code:
@@ -328,7 +354,7 @@ ruff check .
 ```
 
 ## Troubleshooting
-- `CERTIFICATE_VERIFY_FAILED`: set `CORPORATE_CA_CERT` (see Corporate laptops above).
+- `CERTIFICATE_VERIFY_FAILED`: set `CORPORATE_CA_CERT` (see [3.1 Corporate laptops](#31-corporate-laptops-zscaler-or-other-https-inspection)).
 - `TRAVELPAYOUTS_TOKEN is not set` / `rejected the token`: check the secret or `.env`.
 - Gmail `Username and Password not accepted`: use the 16-character **app password**, not your normal
   password, and make sure 2-Step Verification is on.
@@ -336,3 +362,10 @@ ruff check .
   can be disabled with `verification.enabled: false`.
 - No deals for days: check `stats` for tracked routes. If it's empty, the API returned nothing;
   rerun `scripts/spike.py`.
+- A deal you've already been emailed isn't sent again (it only re-sends after a drop of
+  `realert_drop` per person), or you want to start over after changing settings: reset the
+  database. See [4.1 Resetting the database](#41-resetting-the-database). On GitHub that means
+  deleting the `data` branch while no scan is running.
+- Getting repeat alerts for deals you've already seen, or the "% below usual" rule never applies:
+  the database probably isn't being kept between runs. Check that the "Save database to the data
+  branch" step passes and the `data` branch exists.
