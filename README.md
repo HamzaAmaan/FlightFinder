@@ -131,15 +131,18 @@ hourly `data` branch push counts as activity in any case.
 | `schedule.scan_interval_minutes` | 60 | Scans closer together than about 75% of this are skipped. |
 | `schedule.digest_time`, `timezone` | 08:00, Europe/London | Daily digest is sent by the first scan after this time. |
 
-**Overriding destinations from GitHub:** set repository variables (not secrets) under Settings >
+**Overriding settings from GitHub:** set repository variables (not secrets) under Settings >
 Secrets and variables > Actions > **Variables**:
 
 | Variable | Example | Replaces |
 | --- | --- | --- |
 | `DESTINATIONS_INCLUDE` | `MAD,BCN,LIS,ROM` | `destinations.include` (only these destinations) |
 | `DESTINATIONS_EXCLUDE` | `DUB,AMS` | `destinations.exclude` |
+| `ROUTE_CEILINGS` | `JFK=250,MAN-BKK=300` | `detection.route_ceilings` (the whole mapping) |
 
-Use comma-separated IATA airport or city codes. A variable that is set replaces that list from
+Use comma-separated IATA airport or city codes. For `ROUTE_CEILINGS`, each item is
+`DESTINATION=PRICE` or `ORIGIN-DESTINATION=PRICE`, with the price per person in your currency.
+A variable that is set replaces that setting from
 `config.yaml`. One that is unset or empty leaves `config.yaml` in charge. Changes apply on the next
 run, with no commit needed. Invalid codes fail the run with a clear error. The same names work in
 `.env` locally, and `python -m flightfinder check-config` shows which overrides are active.

@@ -72,6 +72,7 @@ def _write(tmp_path, data):
 def no_overrides(monkeypatch):
     monkeypatch.delenv("DESTINATIONS_INCLUDE", raising=False)
     monkeypatch.delenv("DESTINATIONS_EXCLUDE", raising=False)
+    monkeypatch.delenv("ROUTE_CEILINGS", raising=False)
     return monkeypatch
 
 
@@ -102,4 +103,22 @@ def test_destination_vars_work_without_destinations_block(tmp_path, no_overrides
 def test_invalid_destination_var_is_rejected(tmp_path, no_overrides):
     no_overrides.setenv("DESTINATIONS_INCLUDE", "MAD,Madrid")
     with pytest.raises(ConfigError, match="IATA"):
+        load_config(_write(tmp_path, {}))
+
+
+def test_route_ceilings_var(tmp_path, no_overrides):
+    p = _write(tmp_path, {"detection": {"route_ceilings": {"JFK": 300}, "ceiling_pp": 40}})
+    assert load_config(p).detection.route_ceilings == {"JFK": 300.0}
+    no_overrides.setenv("ROUTE_CEILINGS", "")
+    assert load_config(p).detection.route_ceilings == {"JFK": 300.0}
+    no_overrides.setenv("ROUTE_CEILINGS", "bkk=350, MAN-NYC:220.5")
+    c = load_config(p)
+    assert c.detection.route_ceilings == {"BKK": 350.0, "MAN-NYC": 220.5}  # replaces, not merges
+    assert c.detection.ceiling_pp == 40
+
+
+@pytest.mark.parametrize("value", ["JFK", "JFK=", "=250", "JFK=cheap", "NEWYORK=250"])
+def test_route_ceilings_var_rejects_bad_values(tmp_path, no_overrides, value):
+    no_overrides.setenv("ROUTE_CEILINGS", value)
+    with pytest.raises(ConfigError):
         load_config(_write(tmp_path, {}))

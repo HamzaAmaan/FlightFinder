@@ -219,11 +219,15 @@ class Secrets:
             raise ConfigError(f"missing email settings: {', '.join(missing)}")
 
 
-# Environment variables that replace a config.yaml list when set to a non-empty value.
+# Environment variables that replace a config.yaml setting when set to a non-empty value.
 # Used for GitHub Actions repository variables (an unset variable arrives as "").
 LIST_OVERRIDES = {
     "DESTINATIONS_INCLUDE": ("destinations", "include"),
     "DESTINATIONS_EXCLUDE": ("destinations", "exclude"),
+}
+# KEY=PRICE pairs, e.g. "JFK=250,MAN-BKK=300". Replaces the whole mapping.
+MAP_OVERRIDES = {
+    "ROUTE_CEILINGS": ("detection", "route_ceilings"),
 }
 
 
@@ -234,17 +238,35 @@ def env_list(name: str) -> list[str] | None:
     return items or None
 
 
+def parse_pairs(name: str, items: list[str]) -> dict[str, str]:
+    """Turn ["JFK=250", "MAN-BKK:300"] into {"JFK": "250", "MAN-BKK": "300"}."""
+    out: dict[str, str] = {}
+    for item in items:
+        key, sep, value = item.replace(":", "=").partition("=")
+        if not sep or not key or not value:
+            raise ConfigError(f"{name}: '{item}' should look like ROUTE=PRICE, e.g. JFK=250 or MAN-BKK=300")
+        out[key] = value
+    return out
+
+
 def active_overrides() -> dict[str, list[str]]:
-    return {name: items for name in LIST_OVERRIDES if (items := env_list(name)) is not None}
+    """Env overrides that are set, as their raw items (for applying and for display)."""
+    names = [*LIST_OVERRIDES, *MAP_OVERRIDES]
+    return {name: items for name in names if (items := env_list(name)) is not None}
 
 
 def _apply_overrides(raw: dict) -> None:
     for name, items in active_overrides().items():
-        section, key = LIST_OVERRIDES[name]
+        if name in MAP_OVERRIDES:
+            section, key = MAP_OVERRIDES[name]
+            value: object = parse_pairs(name, items)
+        else:
+            section, key = LIST_OVERRIDES[name]
+            value = items
         block = raw.get(section)
         if not isinstance(block, dict):
             block = raw[section] = {}
-        block[key] = items
+        block[key] = value
 
 
 def load_config(path: str | Path = "config.yaml") -> Config:
