@@ -27,30 +27,54 @@ class Message:
     html: str
 
 
+def _price_rows(deal: Deal, travellers: int, google_url: str | None) -> list[dict]:
+    """One row per price source, each with its own link."""
+    o, v, cur = deal.offer, deal.verification, deal.offer.currency
+    rows = [{
+        "source": "Aviasales",
+        "label": "recent-search cache",
+        "price": f"{money(o.price_pp, cur)} pp · {money(o.price_pp * travellers, cur)} total for {travellers}",
+        "url": o.link or None,
+    }]
+    g = deal.google_price_pp
+    if g is not None:
+        price = f"{money(g, cur)} pp · {money(g * travellers, cur)} total for {travellers}"
+    else:
+        price = "Not verified on Google Flights yet, check the price before booking"
+        if v is not None and v.note:
+            price += f" ({v.note})"
+    rows.append({"source": "Google Flights", "label": "live check", "price": price, "url": google_url})
+    return rows
+
+
+def _price_note(deal: Deal) -> str | None:
+    g, c = deal.google_price_pp, deal.cached_price_pp
+    if g is None or round(g) == round(c):
+        return None
+    return (
+        "The prices differ because Aviasales shows a fare seen in a recent search, while Google Flights "
+        "is a live search and may pick different flights for the same dates. Prices can also change "
+        "between this check and when you book."
+    )
+
+
 def _details(deal: Deal, travellers: int, places: Places, google_url: str | None) -> dict:
     o = deal.offer
-    v = deal.verification
     usual = money(deal.median_pp, o.currency) if deal.median_pp else None
-    if v is not None and v.status == "verified":
-        verification = f"Verified: {v.note}"
-    else:
-        verification = "Not verified on Google Flights yet, check the price before booking"
-        if v is not None and v.note:
-            verification += f" ({v.note})"
     return {
         "dest": places.name(o.destination),
         "origin": places.name(o.origin),
         "route": f"{o.origin} → {o.destination}",
         "dates": f"{o.depart_date:%a %d %b %Y} – {o.return_date:%a %d %b %Y} ({o.nights} nights)",
-        "pp": money(o.price_pp, o.currency),
-        "total": money(o.price_pp * travellers, o.currency),
+        "pp": money(deal.price_pp, o.currency),
+        "total": money(deal.price_pp * travellers, o.currency),
         "travellers": travellers,
         "usual": usual,
         "saving": f"{deal.saving_pct:.0f}%" if deal.saving_pct is not None else None,
         "stops": _stops(o.transfers, o.return_transfers),
         "airline": o.airline,
-        "verification": verification,
-        "links": [(n, u) for n, u in (("Aviasales", o.link), ("Google Flights", google_url)) if u],
+        "prices": _price_rows(deal, travellers, google_url),
+        "price_note": _price_note(deal),
         "reasons": "; ".join(deal.reasons),
     }
 
@@ -66,7 +90,7 @@ def subject_for(deal: Deal, places: Places) -> str:
     o = deal.offer
     dest = places.name(o.destination)
     pct = f" ({deal.saving_pct:.0f}% off)" if deal.saving_pct is not None else ""
-    return f"🚨 {dest} {money(o.price_pp, o.currency)}pp{pct} from {o.origin}"
+    return f"🚨 {dest} {money(deal.price_pp, o.currency)}pp{pct} from {o.origin}"
 
 
 def _deal_text(d: dict) -> str:
@@ -81,8 +105,13 @@ def _deal_text(d: dict) -> str:
     if meta:
         lines.append(" · ".join(meta))
     lines.append(f"Why flagged: {d['reasons']}")
-    lines.append(d["verification"])
-    lines += [f"{n}: {u}" for n, u in d["links"]]
+    lines.append("")
+    for r in d["prices"]:
+        lines.append(f"{r['source']} ({r['label']}): {r['price']}")
+        if r["url"]:
+            lines.append(f"  {r['url']}")
+    if d["price_note"]:
+        lines.append(d["price_note"])
     return "\n".join(lines)
 
 
@@ -101,10 +130,19 @@ def _deal_html(d: dict) -> str:
     if meta:
         rows.append(f"<div>{escape(' · '.join(meta))}</div>")
     rows.append(f"<div style='color:#555'>Why flagged: {escape(d['reasons'])}</div>")
-    rows.append(f"<div style='color:#555'>{escape(d['verification'])}</div>")
-    if d["links"]:
-        links = " · ".join(f"<a href='{escape(u, quote=True)}'>{escape(n)}</a>" for n, u in d["links"])
-        rows.append(f"<div style='margin-top:6px'>{links}</div>")
+    cells = []
+    for r in d["prices"]:
+        name = escape(r["source"])
+        if r["url"]:
+            name = f"<a href='{escape(r['url'], quote=True)}'>{name}</a>"
+        cells.append(
+            f"<tr><td style='padding:2px 10px 2px 0;white-space:nowrap'><b>{name}</b>"
+            f"<br><span style='color:#888;font-size:12px'>{escape(r['label'])}</span></td>"
+            f"<td style='padding:2px 0'>{escape(r['price'])}</td></tr>"
+        )
+    rows.append(f"<table style='margin-top:8px;border-collapse:collapse'>{''.join(cells)}</table>")
+    if d["price_note"]:
+        rows.append(f"<div style='color:#888;font-size:12px;margin-top:4px'>{escape(d['price_note'])}</div>")
     return "<div style='margin:0 0 18px;padding:0 0 14px;border-bottom:1px solid #ddd'>" + "".join(rows) + "</div>"
 
 
@@ -129,7 +167,7 @@ def digest_message(
 ) -> Message:
     n = len(deals)
     best = max(deals, key=lambda x: x[0].saving_pct or 0)[0]
-    subject = f"✈️ FlightFinder digest: {n} deal{'s' if n != 1 else ''} ({date_label})"
+    subject = f"✈️ Digest: {n} deal{'s' if n != 1 else ''} ({date_label})"
     if best.saving_pct:
         subject += f", best {places.name(best.offer.destination)} {best.saving_pct:.0f}% off"
     parts = [_details(d, travellers, places, g) for d, g in deals]

@@ -35,10 +35,11 @@ def _print_deals(result: ScanResult, config: Config, places: Places) -> None:
         v = d.verification.status if d.verification else "not checked"
         saving = f"{d.saving_pct:.0f}% off" if d.saving_pct is not None else "no history yet"
         tag = "INSTANT" if d.instant else "digest "
+        google = f" google={money(d.google_price_pp, o.currency)}pp" if d.google_price_pp is not None else ""
         print(
             f"[{tag}] {o.origin}->{places.name(o.destination)} ({o.destination}) "
-            f"{o.depart_date}..{o.return_date} {money(o.price_pp, o.currency)}pp "
-            f"(total {money(o.price_pp * config.travellers, o.currency)}) {saving} [{v}]"
+            f"{o.depart_date}..{o.return_date} aviasales={money(o.price_pp, o.currency)}pp{google} "
+            f"(total {money(d.price_pp * config.travellers, o.currency)}) {saving} [{v}]"
         )
 
 
@@ -147,7 +148,7 @@ def cmd_notify_failure(args: argparse.Namespace) -> int:
     secrets = Secrets.from_env()
     notifier = GmailNotifier(secrets)
     body = f"The FlightFinder scan failed.\n\n{args.message}\n"
-    notifier.send(Message("⚠️ FlightFinder scan failed", body, f"<pre>{body}</pre>"))
+    notifier.send(Message("⚠️ Scan failed", body, f"<pre>{body}</pre>"))
     return 0
 
 

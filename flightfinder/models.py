@@ -57,8 +57,21 @@ class Deal:
     verification: Verification | None = None
 
     @property
-    def price_pp(self) -> float:
+    def cached_price_pp(self) -> float:
+        """Price from the broad scan (Travelpayouts/Aviasales cache)."""
         return self.offer.price_pp
+
+    @property
+    def google_price_pp(self) -> float | None:
+        """Live Google Flights price, when the check returned one."""
+        v = self.verification
+        return v.price_pp if v is not None and v.status == "verified" else None
+
+    @property
+    def price_pp(self) -> float:
+        """Headline price: the live Google price when verified, else the cached price."""
+        g = self.google_price_pp
+        return g if g is not None else self.offer.price_pp
 
 
 def deal_to_dict(deal: Deal, google_url: str | None = None) -> dict:

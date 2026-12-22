@@ -54,7 +54,28 @@ def test_formatting():
     assert subject_for(d, PLACES) == "🚨 Madrid £38pp (62% off) from MAN"
     m = instant_message(d, 2, PLACES, "https://www.google.com/travel/flights?x=1")
     assert "£76 total for 2" in m.text and "£100 pp" in m.text and "cancelled" in m.text
-    assert "Direct" in m.text and "Google Flights" in m.html and "Verified" in m.text
+    assert "Direct" in m.text and "Google Flights" in m.html
+    assert "Aviasales (recent-search cache): £38 pp · £76 total for 2" in m.text
+    assert "Google Flights (live check): £38 pp · £76 total for 2" in m.text
+    assert "prices differ" not in m.text.lower()  # same price, no note
+
+
+def test_both_prices_shown_when_they_differ():
+    d = deal(38)
+    d.verification = Verification("verified", 52, "Google Flights shows £52 pp")
+    m = instant_message(d, 2, PLACES, "https://www.google.com/travel/flights?x=1")
+    assert "Aviasales (recent-search cache): £38 pp · £76 total for 2" in m.text
+    assert "Google Flights (live check): £52 pp · £104 total for 2" in m.text
+    assert "prices differ" in m.text.lower() and "£52" in m.html and "£38" in m.html
+    assert "£52pp" in subject_for(d, PLACES)  # headline uses the live price
+
+
+def test_unverified_shows_cached_price_only():
+    d = deal(38)
+    d.verification = Verification("unverified", None, "could not check Google Flights (blocked)")
+    m = instant_message(d, 2, PLACES, "https://g")
+    assert "Aviasales (recent-search cache): £38 pp" in m.text
+    assert "Google Flights (live check): Not verified" in m.text and "blocked" in m.text
     assert money(5, "CHF") == "CHF 5"
 
 
@@ -89,9 +110,23 @@ def test_gmail_notifier_builds_multipart():
     n.send(instant_message(deal(), 2, PLACES, None))
     msg = FakeSMTP.sent[0]
     assert msg["To"] == "a@x.com, b@x.com" and msg["From"] == "me@gmail.com"
+    assert msg["Subject"] == "FlightFinder: 🚨 Madrid £38pp (62% off) from MAN"
     assert msg.get_body(("plain",)) and msg.get_body(("html",))
 
 
 def test_gmail_requires_settings():
     with pytest.raises(ConfigError):
         GmailNotifier(secrets(gmail_app_password=None))
+
+
+def test_subject_prefix_on_every_email_and_not_doubled():
+    from flightfinder.notifiers.email import with_prefix
+    from flightfinder.notifiers.formatting import Message
+
+    FakeSMTP.sent = []
+    n = GmailNotifier(secrets(), smtp_factory=FakeSMTP)
+    n.send(digest_message([(deal(), None)], 2, PLACES, "Mon 05 Jan"))
+    n.send(Message("⚠️ Scan failed", "x", "<p>x</p>"))
+    subjects = [m["Subject"] for m in FakeSMTP.sent]
+    assert subjects[0].startswith("FlightFinder: ✈️ Digest: 1 deal") and subjects[1] == "FlightFinder: ⚠️ Scan failed"
+    assert with_prefix("FlightFinder: x") == "FlightFinder: x"

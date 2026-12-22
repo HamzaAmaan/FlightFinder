@@ -79,5 +79,6 @@ def reprice(deal: Deal, new_price_pp: float, det: Detection) -> Deal | None:
     stats = None if deal.median_pp is None else RouteStats(deal.median_pp, det.min_samples)
     redone = evaluate(updated, stats, det)
     if redone is not None:
+        redone.offer = deal.offer  # keep the original cached price alongside the verified one
         redone.verification = deal.verification
     return redone

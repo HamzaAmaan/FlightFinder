@@ -74,7 +74,7 @@ def test_digest_queue_and_send_once_per_day():
     res, store, n = run([mid], now=early)
     assert res.queued == 1 and res.instant_sent == 0 and n.sent == []
     assert maybe_send_digest(Config(), store, n, PLACES, NOW) == 1
-    assert "digest" in n.sent[0].subject
+    assert "Digest" in n.sent[0].subject
     assert maybe_send_digest(Config(), store, n, PLACES, NOW + timedelta(hours=1)) == 0
 
 

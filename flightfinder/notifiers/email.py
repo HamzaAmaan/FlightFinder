@@ -12,6 +12,13 @@ from flightfinder.tls import ssl_context
 
 log = logging.getLogger(__name__)
 
+# Added to every subject so alerts are easy to filter in Gmail.
+SUBJECT_PREFIX = "FlightFinder: "
+
+
+def with_prefix(subject: str) -> str:
+    return subject if subject.startswith(SUBJECT_PREFIX) else SUBJECT_PREFIX + subject
+
 
 class Notifier(ABC):
     @abstractmethod
@@ -32,7 +39,7 @@ class GmailNotifier(Notifier):
 
     def build(self, message: Message) -> EmailMessage:
         msg = EmailMessage()
-        msg["Subject"] = message.subject
+        msg["Subject"] = with_prefix(message.subject)
         msg["From"] = self.sender
         msg["To"] = ", ".join(self.recipients)
         msg.set_content(message.text)
@@ -53,4 +60,4 @@ class GmailNotifier(Notifier):
                 server.quit()
             except Exception:  # noqa: BLE001
                 pass
-        log.info("sent email: %s", message.subject)
+        log.info("sent email: %s", msg["Subject"])

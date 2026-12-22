@@ -138,8 +138,8 @@ raise `min_saving_pct`, lower `ceiling_pp`. Too few: lower `min_saving_pct` to a
 
 ## Alerts on your phone
 Gmail has no free SMS, but its app can push-notify you:
-1. Create a Gmail filter for messages from your sender address (or with subject containing
-   `FlightFinder` / starting with `🚨`) and apply a label such as `Flights`.
+1. Every email subject starts with `FlightFinder:`. Create a Gmail filter with
+   `subject:"FlightFinder:"` and apply a label such as `Flights`. Instant alerts also contain `🚨`.
 2. In the Gmail mobile app: Settings > your account > Notifications > **High priority only** or
    **All**, then Manage notifications for the `Flights` label and set sound/alerts.
 3. Mark the sender as a VIP (iOS Mail) or add a priority filter so instant alerts break through.

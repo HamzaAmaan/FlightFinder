@@ -4,6 +4,7 @@ from conftest import NOW, make_offer
 
 from flightfinder.config import Detection
 from flightfinder.detector import detect, evaluate, reprice
+from flightfinder.models import Verification
 from flightfinder.store import RouteStats, Store
 
 
@@ -92,7 +93,10 @@ def test_detect_dedupes_and_realerts_on_drop():
     assert len(out) == 1 and out[0].price_pp == 45  # same trip collapses to cheapest
 
 
-def test_reprice():
+def test_reprice_keeps_cached_price_and_rescores():
     deal = evaluate(make_offer(price=40), RouteStats(100, 10), DET)
-    assert reprice(deal, 45, DET).price_pp == 45
+    deal.verification = Verification("verified", 45, "fake")
+    redone = reprice(deal, 45, DET)
+    assert redone.cached_price_pp == 40 and redone.google_price_pp == 45 and redone.price_pp == 45
+    assert round(redone.saving_pct) == 55
     assert reprice(deal, 90, DET) is None
