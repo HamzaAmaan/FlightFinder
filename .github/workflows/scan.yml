@@ -33,6 +33,10 @@ jobs:
       GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
       GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
       ALERT_RECIPIENTS: ${{ secrets.ALERT_RECIPIENTS }}
+      # Optional repository variables (Settings > Secrets and variables > Actions > Variables).
+      # When set, they replace destinations.include / exclude from config.yaml.
+      DESTINATIONS_INCLUDE: ${{ vars.DESTINATIONS_INCLUDE }}
+      DESTINATIONS_EXCLUDE: ${{ vars.DESTINATIONS_EXCLUDE }}
     steps:
       - uses: actions/checkout@v4
 

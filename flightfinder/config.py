@@ -218,6 +218,34 @@ class Secrets:
             raise ConfigError(f"missing email settings: {', '.join(missing)}")
 
 
+# Environment variables that replace a config.yaml list when set to a non-empty value.
+# Used for GitHub Actions repository variables (an unset variable arrives as "").
+LIST_OVERRIDES = {
+    "DESTINATIONS_INCLUDE": ("destinations", "include"),
+    "DESTINATIONS_EXCLUDE": ("destinations", "exclude"),
+}
+
+
+def env_list(name: str) -> list[str] | None:
+    """Parse a comma- or space-separated env var. None when unset or blank."""
+    raw = os.environ.get(name, "")
+    items = [x for x in re.split(r"[,\s]+", raw) if x]
+    return items or None
+
+
+def active_overrides() -> dict[str, list[str]]:
+    return {name: items for name in LIST_OVERRIDES if (items := env_list(name)) is not None}
+
+
+def _apply_overrides(raw: dict) -> None:
+    for name, items in active_overrides().items():
+        section, key = LIST_OVERRIDES[name]
+        block = raw.get(section)
+        if not isinstance(block, dict):
+            block = raw[section] = {}
+        block[key] = items
+
+
 def load_config(path: str | Path = "config.yaml") -> Config:
     p = Path(path)
     if not p.exists():
@@ -228,6 +256,7 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         raise ConfigError(f"invalid YAML in {p}: {exc}") from exc
     if not isinstance(raw, dict):
         raise ConfigError(f"{p} must contain a mapping at the top level")
+    _apply_overrides(raw)
     try:
         return Config.model_validate(raw)
     except Exception as exc:  # pydantic.ValidationError

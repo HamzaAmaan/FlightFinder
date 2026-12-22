@@ -130,6 +130,19 @@ hourly `data` branch push counts as activity in any case.
 | `schedule.scan_interval_minutes` | 60 | Scans closer together than about 75% of this are skipped. |
 | `schedule.digest_time`, `timezone` | 08:00, Europe/London | Daily digest is sent by the first scan after this time. |
 
+**Overriding destinations from GitHub:** set repository variables (not secrets) under Settings >
+Secrets and variables > Actions > **Variables**:
+
+| Variable | Example | Replaces |
+| --- | --- | --- |
+| `DESTINATIONS_INCLUDE` | `MAD,BCN,LIS,ROM` | `destinations.include` (only these destinations) |
+| `DESTINATIONS_EXCLUDE` | `DUB,AMS` | `destinations.exclude` |
+
+Use comma-separated IATA airport or city codes. A variable that is set replaces that list from
+`config.yaml`. One that is unset or empty leaves `config.yaml` in charge. Changes apply on the next
+run, with no commit needed. Invalid codes fail the run with a clear error. The same names work in
+`.env` locally, and `python -m flightfinder check-config` shows which overrides are active.
+
 **Changing the schedule:** the cron line in `.github/workflows/scan.yml` controls how often GitHub
 starts a run. `scan_interval_minutes` stops runs from scanning more often than you want. To scan
 every 30 minutes, set the cron to `*/30 * * * *` and `scan_interval_minutes: 30`, but watch the

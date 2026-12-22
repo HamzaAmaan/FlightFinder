@@ -60,3 +60,46 @@ def test_secrets(monkeypatch):
     s.require_email()
     with pytest.raises(ConfigError):
         s.require_provider()
+
+
+def _write(tmp_path, data):
+    p = tmp_path / "c.yaml"
+    p.write_text(yaml.safe_dump(data))
+    return p
+
+
+@pytest.fixture
+def no_overrides(monkeypatch):
+    monkeypatch.delenv("DESTINATIONS_INCLUDE", raising=False)
+    monkeypatch.delenv("DESTINATIONS_EXCLUDE", raising=False)
+    return monkeypatch
+
+
+def test_destinations_come_from_yaml_when_vars_unset_or_blank(tmp_path, no_overrides):
+    p = _write(tmp_path, {"destinations": {"include": ["MAD"], "exclude": ["DUB"]}})
+    assert load_config(p).destinations.include == ["MAD"]
+    no_overrides.setenv("DESTINATIONS_INCLUDE", "")  # how GitHub passes an unset variable
+    no_overrides.setenv("DESTINATIONS_EXCLUDE", "  ")
+    c = load_config(p)
+    assert c.destinations.include == ["MAD"] and c.destinations.exclude == ["DUB"]
+
+
+def test_destination_vars_replace_yaml_lists(tmp_path, no_overrides):
+    p = _write(tmp_path, {"destinations": {"include": ["MAD"], "exclude": ["DUB"], "exclude_countries": ["GB"]}})
+    no_overrides.setenv("DESTINATIONS_INCLUDE", "bcn, lis ROM")
+    c = load_config(p)
+    assert c.destinations.include == ["BCN", "LIS", "ROM"] and c.destinations.exclude == ["DUB"]
+    no_overrides.setenv("DESTINATIONS_EXCLUDE", "AMS")
+    c = load_config(p)
+    assert c.destinations.exclude == ["AMS"] and c.destinations.exclude_countries == ["GB"]
+
+
+def test_destination_vars_work_without_destinations_block(tmp_path, no_overrides):
+    no_overrides.setenv("DESTINATIONS_EXCLUDE", "DUB")
+    assert load_config(_write(tmp_path, {"travellers": 2})).destinations.exclude == ["DUB"]
+
+
+def test_invalid_destination_var_is_rejected(tmp_path, no_overrides):
+    no_overrides.setenv("DESTINATIONS_INCLUDE", "MAD,Madrid")
+    with pytest.raises(ConfigError, match="IATA"):
+        load_config(_write(tmp_path, {}))

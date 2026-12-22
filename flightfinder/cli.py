@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 from dotenv import load_dotenv
 
-from flightfinder.config import Config, ConfigError, Secrets, load_config
+from flightfinder.config import Config, ConfigError, Secrets, active_overrides, load_config
 from flightfinder.models import Deal
 from flightfinder.notifiers.email import GmailNotifier
 from flightfinder.notifiers.formatting import Message, instant_message, money
@@ -46,6 +46,12 @@ def _print_deals(result: ScanResult, config: Config, places: Places) -> None:
 def cmd_check_config(args: argparse.Namespace) -> int:
     config = load_config(args.config)
     print(config.model_dump_json(indent=2))
+    overrides = active_overrides()
+    print("\nOverrides from environment:")
+    if not overrides:
+        print("  none (using config.yaml)")
+    for name, items in overrides.items():
+        print(f"  {name} = {', '.join(items)}")
     secrets = Secrets.from_env()
     print("\nSecrets present:")
     print(f"  TRAVELPAYOUTS_TOKEN : {'yes' if secrets.provider_token else 'NO'}")
