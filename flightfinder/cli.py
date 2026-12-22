@@ -44,6 +44,8 @@ def _print_deals(result: ScanResult, config: Config, places: Places) -> None:
         tag = "INSTANT" if d.instant else "digest "
         if d.preferred_length:
             saving += " ★preferred"
+        if o.distance_km is not None:
+            saving += f" {d.band or ''} {o.distance_km:,.0f}km".replace("  ", " ")
         google = f" google={money(d.google_price_pp, o.currency)}pp" if d.google_price_pp is not None else ""
         print(
             f"[{tag}] {o.origin}->{places.name(o.destination)} ({o.destination}) "

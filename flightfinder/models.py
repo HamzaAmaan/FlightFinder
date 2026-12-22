@@ -23,6 +23,7 @@ class Offer:
     origin_airport: str | None = None
     destination_airport: str | None = None
     destination_country: str | None = None  # 2-letter code, filled in during filtering
+    distance_km: float | None = None  # origin to destination, filled in during filtering
 
     @property
     def dest_codes(self) -> list[str]:
@@ -65,6 +66,7 @@ class Deal:
     instant: bool = False
     verification: Verification | None = None
     preferred_length: bool = False  # trip matches the preferred nights for its route
+    band: str | None = None  # distance band name, e.g. "long-haul", when known
 
     @property
     def cached_price_pp(self) -> float:
@@ -102,12 +104,14 @@ def deal_to_dict(deal: Deal, google_url: str | None = None) -> dict:
             "origin_airport": o.origin_airport,
             "destination_airport": o.destination_airport,
             "destination_country": o.destination_country,
+            "distance_km": o.distance_km,
         },
         "median_pp": deal.median_pp,
         "saving_pct": deal.saving_pct,
         "reasons": deal.reasons,
         "instant": deal.instant,
         "preferred_length": deal.preferred_length,
+        "band": deal.band,
         "verification": None
         if v is None
         else {"status": v.status, "price_pp": v.price_pp, "note": v.note},
@@ -128,5 +132,6 @@ def deal_from_dict(data: dict) -> tuple[Deal, str | None]:
         instant=bool(data.get("instant")),
         verification=Verification(**v) if v else None,
         preferred_length=bool(data.get("preferred_length")),
+        band=data.get("band"),
     )
     return deal, data.get("google_url")

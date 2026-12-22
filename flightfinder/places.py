@@ -1,12 +1,14 @@
 """Code -> name and country lookup, from Travelpayouts' public reference files.
 
-Airport and city codes (3 letters) map to [name, country_code]. Country codes (2 letters) map to
-[country_name, ""]. The two never clash because of their lengths.
+Airport and city codes (3 letters) map to [name, country_code, lat, lon] (coordinates may be
+missing). Country codes (2 letters) map to [country_name, ""]. The two never clash because of their
+lengths.
 """
 from __future__ import annotations
 
 import json
 import logging
+import math
 from datetime import datetime, timedelta
 
 import requests
@@ -43,6 +45,27 @@ class Places:
     def has_countries(self) -> bool:
         return any(len(code) == 2 for code in self._data)
 
+    def has_coordinates(self) -> bool:
+        return any(len(entry) >= 4 for code, entry in self._data.items() if len(code) == 3)
+
+    def coords(self, code: str) -> tuple[float, float] | None:
+        """(lat, lon) for an airport or city code, or None when unknown."""
+        entry = self._data.get(code.upper())
+        if not entry or len(entry) < 4 or entry[2] is None or entry[3] is None:
+            return None
+        return float(entry[2]), float(entry[3])
+
+    def distance_km(self, origin: str, destinations: list[str]) -> float | None:
+        """Great-circle distance from origin to the first destination code with coordinates."""
+        start = self.coords(origin)
+        if start is None:
+            return None
+        for code in destinations:
+            end = self.coords(code)
+            if end is not None:
+                return haversine_km(start, end)
+        return None
+
     def __len__(self) -> int:
         return len(self._data)
 
@@ -58,8 +81,9 @@ class Places:
                 stale = now - datetime.fromisoformat(fetched) > REFRESH_AFTER
             except ValueError:
                 stale = True
-            if not cls(data).has_countries():
-                stale = True  # cache from before country names were added
+            cached_places = cls(data)
+            if not cached_places.has_countries() or not cached_places.has_coordinates():
+                stale = True  # cache from before country names / coordinates were added
         if stale:
             try:
                 fresh = _download(session or make_session())
@@ -70,6 +94,23 @@ class Places:
             except Exception as exc:  # noqa: BLE001 - names are optional, never fail the scan
                 log.warning("could not refresh place names: %s", exc)
         return cls(data)
+
+
+def haversine_km(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """Great-circle distance between two (lat, lon) points, in km."""
+    lat1, lon1, lat2, lon2 = map(math.radians, (*a, *b))
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    return 2 * 6371.0 * math.asin(math.sqrt(min(1.0, h)))
+
+
+def _coords(rec: dict) -> tuple[float | None, float | None]:
+    """Read {"coordinates": {"lat": .., "lon": ..}}, tolerating missing or non-numeric values."""
+    c = rec.get("coordinates") or {}
+    try:
+        lat, lon = float(c["lat"]), float(c["lon"])
+    except (KeyError, TypeError, ValueError):
+        return None, None
+    return (lat, lon) if -90 <= lat <= 90 and -180 <= lon <= 180 else (None, None)
 
 
 def flag(country_code: str | None) -> str:
@@ -86,6 +127,10 @@ def _download(session: requests.Session) -> dict[str, list[str]]:
         resp.raise_for_status()
         for rec in resp.json():
             code = rec.get("code")
-            if code:
-                out[code] = [rec.get("name") or "", rec.get("country_code") or ""]
+            if not code:
+                continue
+            if file == "countries":
+                out[code] = [rec.get("name") or "", ""]
+            else:
+                out[code] = [rec.get("name") or "", rec.get("country_code") or "", *_coords(rec)]
     return out

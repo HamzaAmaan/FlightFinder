@@ -74,6 +74,7 @@ def no_overrides(monkeypatch):
     monkeypatch.delenv("DESTINATIONS_EXCLUDE", raising=False)
     monkeypatch.delenv("ROUTE_CEILINGS", raising=False)
     monkeypatch.delenv("ROUTE_NIGHTS", raising=False)
+    monkeypatch.delenv("DISTANCE_CEILINGS", raising=False)
     return monkeypatch
 
 
@@ -241,3 +242,64 @@ def test_route_nights_var(tmp_path, no_overrides):
     no_overrides.setenv("ROUTE_NIGHTS", "CMB=9,5-8")
     with pytest.raises(ConfigError):
         load_config(p)
+
+
+# ---- detection.distance_bands / DISTANCE_CEILINGS -------------------------------------------
+
+def test_default_distance_bands():
+    db = Config().detection.distance_bands
+    assert db.enabled
+    assert [(b.max_km, b.ceiling_pp, b.instant_ceiling_pp, b.name) for b in db.bands] == [
+        (1500, 50, 25, "short-haul"), (4000, 120, 60, "medium-haul"),
+        (8000, 250, 150, "long-haul"), (None, 400, 250, "ultra long-haul"),
+    ]
+
+
+@pytest.mark.parametrize("km, name", [(0, "short-haul"), (1499.9, "short-haul"), (1500, "medium-haul"),
+                                      (3999, "medium-haul"), (4000, "long-haul"), (8000, "ultra long-haul"),
+                                      (20000, "ultra long-haul")])
+def test_band_for_edges(km, name):
+    assert Config().detection.distance_bands.band_for(km)[1] == name
+
+
+def test_band_auto_labels():
+    from flightfinder.config import DistanceBands
+
+    db = DistanceBands(bands=[{"max_km": 1500, "ceiling_pp": 50}, {"max_km": 4000, "ceiling_pp": 100},
+                              {"ceiling_pp": 300}])
+    assert [db.band_for(k)[1] for k in (10, 2000, 9000)] == ["under 1,500 km", "1,500-4,000 km", "over 4,000 km"]
+
+
+@pytest.mark.parametrize("bands", [
+    [],
+    [{"max_km": 1500, "ceiling_pp": 50}],                                   # last band must be open
+    [{"ceiling_pp": 50}, {"ceiling_pp": 100}],                              # only last may be open
+    [{"max_km": 4000, "ceiling_pp": 50}, {"max_km": 1500, "ceiling_pp": 100}, {"ceiling_pp": 200}],
+    [{"max_km": 1500, "ceiling_pp": 0}, {"ceiling_pp": 100}],                # price must be > 0
+    [{"max_km": 1500, "ceiling_pp": 50, "instant_ceiling_pp": 60}, {"ceiling_pp": 100}],  # instant > ceiling
+])
+def test_distance_bands_validation(tmp_path, no_overrides, bands):
+    with pytest.raises(ConfigError):
+        load_config(_write(tmp_path, {"detection": {"distance_bands": {"bands": bands}}}))
+
+
+def test_distance_ceilings_var(tmp_path, no_overrides):
+    p = _write(tmp_path, {})
+    no_overrides.setenv("DISTANCE_CEILINGS", "")
+    assert len(load_config(p).detection.distance_bands.bands) == 4
+    no_overrides.setenv("DISTANCE_CEILINGS", "2000=60/30; 6000=200 ;max=350/200;")
+    db = load_config(p).detection.distance_bands
+    assert db.enabled and [(b.max_km, b.ceiling_pp, b.instant_ceiling_pp) for b in db.bands] == [
+        (2000, 60, 30), (6000, 200, None), (None, 350, 200)]
+    for off in ("off", "OFF", "false", "none"):
+        no_overrides.setenv("DISTANCE_CEILINGS", off)
+        assert load_config(p).detection.distance_bands.enabled is False
+    for bad in ("1500", "1500=abc", "far=50", "1500=50"):  # last: no open-ended band
+        no_overrides.setenv("DISTANCE_CEILINGS", bad)
+        with pytest.raises(ConfigError):
+            load_config(p)
+
+
+def test_yaml_disable_keeps_bands(tmp_path, no_overrides):
+    c = load_config(_write(tmp_path, {"detection": {"distance_bands": {"enabled": False}}}))
+    assert c.detection.distance_bands.enabled is False and len(c.detection.distance_bands.bands) == 4

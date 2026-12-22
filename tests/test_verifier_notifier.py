@@ -213,3 +213,16 @@ def test_heading_shows_country_name_and_flag():
     # unknown country: no country part at all
     d3 = evaluate(make_offer(dest="XXX", price=585), None, Config(detection={"ceiling_pp": 600}).detection)
     assert "== XXX: from £585pp" in digest_message([(d3, None)], 2, places, "x").text
+
+
+def test_email_shows_band_and_distance():
+    from dataclasses import replace
+
+    o = replace(make_offer(dest="NRT", price=390, airline="JL", transfers=1),
+                destination_country="JP", distance_km=9574)
+    d = evaluate(o, None, CFG.detection)
+    m = digest_message([(d, None)], 2, Places({"NRT": ["Narita", "JP"], "JP": ["Japan", ""]}), "x")
+    assert "Up to 1 stop · JL · Ultra long-haul · 9,574 km" in m.text
+    assert "Ultra long-haul · 9,574 km" in m.html
+    plain = evaluate(make_offer(dest="MAD", price=40), None, CFG.detection)  # no distance known
+    assert " km" not in digest_message([(plain, None)], 2, PLACES, "x").text.split("Why flagged")[0]

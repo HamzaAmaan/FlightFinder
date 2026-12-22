@@ -77,7 +77,17 @@ def _details(deal: Deal, travellers: int, places: Places, google_url: str | None
         "price_note": _price_note(deal),
         "reasons": "; ".join(deal.reasons),
         "preferred": deal.preferred_length,
+        "distance": _distance_text(deal),
     }
+
+
+def _distance_text(deal: Deal) -> str | None:
+    """'Long-haul · 5,570 km', '5,570 km' without a band, or None when the distance is unknown."""
+    km = deal.offer.distance_km
+    if km is None:
+        return None
+    text = f"{km:,.0f} km"
+    return f"{deal.band[:1].upper()}{deal.band[1:]} · {text}" if deal.band else text
 
 
 def _stops(out: int | None, back: int | None) -> str | None:
@@ -111,7 +121,7 @@ def _deal_text(d: dict) -> str:
     ]
     if d["usual"]:
         lines.append(f"Usual price: {d['usual']} pp" + (f"  |  Saving: {d['saving']}" if d["saving"] else ""))
-    meta = [x for x in (d["stops"], d["airline"]) if x]
+    meta = [x for x in (d["stops"], d["airline"], d["distance"]) if x]
     if meta:
         lines.append(" · ".join(meta))
     lines.append(f"Why flagged: {d['reasons']}")
@@ -133,7 +143,7 @@ def _deal_html(d: dict) -> str:
     if d["usual"]:
         s = f" · <b style='color:#0a7d32'>{escape(d['saving'])} off</b>" if d["saving"] else ""
         rows.append(f"<div>Usual price: {escape(d['usual'])} pp{s}</div>")
-    meta = [x for x in (d["stops"], d["airline"]) if x]
+    meta = [x for x in (d["stops"], d["airline"], d["distance"]) if x]
     if meta:
         rows.append(f"<div>{escape(' · '.join(meta))}</div>")
     rows.append(f"<div style='color:#555'>Why flagged: {escape(d['reasons'])}</div>")

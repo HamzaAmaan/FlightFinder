@@ -210,6 +210,94 @@ class Preferences(_Base):
         return v.strip().lower()
 
 
+class DistanceBand(_Base):
+    """Ceilings for trips shorter than max_km (None = no upper limit). Prices are per person."""
+
+    max_km: float | None = Field(default=None, gt=0)
+    ceiling_pp: float = Field(gt=0)
+    instant_ceiling_pp: float | None = Field(default=None, gt=0)
+    name: str | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> DistanceBand:
+        if self.instant_ceiling_pp is not None and self.instant_ceiling_pp > self.ceiling_pp:
+            raise ValueError(
+                f"instant_ceiling_pp ({self.instant_ceiling_pp:g}) must be <= ceiling_pp ({self.ceiling_pp:g})"
+            )
+        return self
+
+
+def _default_bands() -> list[DistanceBand]:
+    return [
+        DistanceBand(max_km=1500, ceiling_pp=50, instant_ceiling_pp=25, name="short-haul"),
+        DistanceBand(max_km=4000, ceiling_pp=120, instant_ceiling_pp=60, name="medium-haul"),
+        DistanceBand(max_km=8000, ceiling_pp=250, instant_ceiling_pp=150, name="long-haul"),
+        DistanceBand(max_km=None, ceiling_pp=400, instant_ceiling_pp=250, name="ultra long-haul"),
+    ]
+
+
+class DistanceBands(_Base):
+    """Price ceilings by flight distance. Used when no route_ceilings entry matches."""
+
+    enabled: bool = True
+    bands: list[DistanceBand] = Field(default_factory=_default_bands)
+
+    @model_validator(mode="after")
+    def _check(self) -> DistanceBands:
+        if not self.bands:
+            raise ValueError("distance_bands.bands needs at least one band")
+        limits = [b.max_km for b in self.bands]
+        if limits[-1] is not None:
+            raise ValueError("the last distance band must have no max_km (it covers everything further)")
+        if any(x is None for x in limits[:-1]):
+            raise ValueError("only the last distance band may leave out max_km")
+        finite = [x for x in limits[:-1] if x is not None]
+        if any(b <= a for a, b in zip(finite, finite[1:], strict=False)):
+            raise ValueError("distance band max_km values must increase")
+        return self
+
+    def band_for(self, km: float) -> tuple[DistanceBand, str]:
+        """The band a distance falls in, and its display name."""
+        lower = 0.0
+        for band in self.bands:
+            if band.max_km is None or km < band.max_km:
+                return band, band.name or _band_label(lower, band.max_km)
+            lower = band.max_km
+        raise AssertionError("unreachable: the last band is open-ended")
+
+
+def _band_label(lower: float, upper: float | None) -> str:
+    if upper is None:
+        return f"over {lower:,.0f} km"
+    if lower == 0:
+        return f"under {upper:,.0f} km"
+    return f"{lower:,.0f}-{upper:,.0f} km"
+
+
+def parse_distance_ceilings(items: list[str]) -> dict:
+    """['1500=50/25', 'max=400/250'] -> a DistanceBands dict. ['off'] disables the bands."""
+    if len(items) == 1 and items[0].lower() in {"off", "false", "none", "disabled", "0"}:
+        return {"enabled": False}
+    bands = []
+    for item in items:
+        key, sep, value = item.partition("=")
+        if not sep:
+            raise ConfigError(f"DISTANCE_CEILINGS: '{item}' is missing '=' (e.g. 1500=50/25)")
+        ceiling, _, instant = value.partition("/")
+        try:
+            max_km = None if key.lower() in {"max", "*", "inf"} else float(key)
+            band = {"max_km": max_km, "ceiling_pp": float(ceiling)}
+            if instant:
+                band["instant_ceiling_pp"] = float(instant)
+        except ValueError:
+            raise ConfigError(
+                f"DISTANCE_CEILINGS: '{item}' should look like KM=CEILING/INSTANT, e.g. 1500=50/25 "
+                "or max=400/250 (or set it to off)"
+            ) from None
+        bands.append(band)
+    return {"enabled": True, "bands": bands}
+
+
 class Detection(_Base):
     min_saving_pct: float = Field(40, gt=0, lt=100)
     instant_saving_pct: float = Field(60, gt=0, lt=100)
@@ -218,6 +306,7 @@ class Detection(_Base):
     ceiling_pp: float | None = 50
     instant_ceiling_pp: float | None = 25
     route_ceilings: dict[str, float] = Field(default_factory=dict)
+    distance_bands: DistanceBands = Field(default_factory=DistanceBands)
     realert_drop: float = Field(10, ge=0)
 
     @field_validator("route_ceilings")
@@ -355,7 +444,9 @@ MAP_OVERRIDES = {
     "ROUTE_CEILINGS": ("detection", "route_ceilings"),  # JFK=250,MAN-BKK=300
     "ROUTE_NIGHTS": ("trip", "route_nights"),  # CMB=6,5-8;PKR=14,13-16 (values contain commas)
 }
-SEMICOLON_SEPARATED = {"ROUTE_NIGHTS"}
+# Price ceilings by distance: KM=CEILING/INSTANT;...;max=CEILING/INSTANT, or "off".
+SPECIAL_OVERRIDES = {"DISTANCE_CEILINGS": ("detection", "distance_bands")}
+SEMICOLON_SEPARATED = {"ROUTE_NIGHTS", "DISTANCE_CEILINGS"}
 
 
 def env_list(name: str) -> list[str] | None:
@@ -383,15 +474,18 @@ def parse_pairs(name: str, items: list[str]) -> dict[str, str]:
 
 def active_overrides() -> dict[str, list[str]]:
     """Env overrides that are set, as their raw items (for applying and for display)."""
-    names = [*LIST_OVERRIDES, *MAP_OVERRIDES]
+    names = [*LIST_OVERRIDES, *MAP_OVERRIDES, *SPECIAL_OVERRIDES]
     return {name: items for name in names if (items := env_list(name)) is not None}
 
 
 def _apply_overrides(raw: dict) -> None:
     for name, items in active_overrides().items():
-        if name in MAP_OVERRIDES:
+        if name in SPECIAL_OVERRIDES:
+            section, key = SPECIAL_OVERRIDES[name]
+            value: object = parse_distance_ceilings(items)
+        elif name in MAP_OVERRIDES:
             section, key = MAP_OVERRIDES[name]
-            value: object = parse_pairs(name, items)
+            value = parse_pairs(name, items)
         else:
             section, key = LIST_OVERRIDES[name]
             value = items

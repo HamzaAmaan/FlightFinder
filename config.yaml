@@ -34,9 +34,18 @@ detection:
   instant_saving_pct: 60   # email immediately at or above this saving; else daily digest
   min_samples: 10          # history needed before the % rule applies to a route
   history_days: 60         # how much history feeds the median
-  ceiling_pp: 50           # also flag any fare at or below this price per person (null to disable)
-  instant_ceiling_pp: 25   # email immediately at or below this price per person (null to disable)
+  ceiling_pp: 50           # flag fares at or below this pp when the distance is unknown (null to disable)
+  instant_ceiling_pp: 25   # instant email at or below this pp when the distance is unknown
   route_ceilings: {}       # price pp per DST, ORG-DST, CC or ORG-CC, e.g. {JFK: 250, JP: 400, MAN-BKK: 300}
+  # Ceilings by flight distance. Order: route_ceilings match, then the band, then ceiling_pp.
+  # Overridden by the DISTANCE_CEILINGS GitHub variable (or turned off with DISTANCE_CEILINGS=off).
+  distance_bands:
+    enabled: true
+    bands:                 # max_km: trips shorter than this. The last band has no max_km.
+      - {max_km: 1500, ceiling_pp: 50,  instant_ceiling_pp: 25,  name: short-haul}
+      - {max_km: 4000, ceiling_pp: 120, instant_ceiling_pp: 60,  name: medium-haul}
+      - {max_km: 8000, ceiling_pp: 250, instant_ceiling_pp: 150, name: long-haul}
+      - {ceiling_pp: 400, instant_ceiling_pp: 250, name: ultra long-haul}
   realert_drop: 10         # re-send the same trip only if price falls by this much per person
 
 verification:

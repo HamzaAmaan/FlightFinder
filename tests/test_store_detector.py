@@ -163,3 +163,99 @@ def test_places_download_includes_countries_and_refreshes_old_cache():
     # now cached with countries: no further download
     Places.load(s, now, Session())
     assert Session.calls == 3
+
+
+# ---- distance bands in detection -----------------------------------------------------------
+
+def _far(price, km, dest="NRT", origin="BHX", country="JP"):
+    from dataclasses import replace
+
+    return replace(make_offer(origin=origin, dest=dest, price=price), destination_country=country, distance_km=km)
+
+
+def test_band_ceilings_and_instant():
+    det = Detection()
+    d = evaluate(_far(390, 9600), None, det)
+    assert d and not d.instant and d.band == "ultra long-haul"
+    assert "at or under the ultra long-haul (9,600 km) GBP 400 pp ceiling" in d.reasons
+    d = evaluate(_far(240, 9600), None, det)
+    assert d.instant and "at or under the ultra long-haul instant ceiling of GBP 250 pp" in d.reasons
+    assert evaluate(_far(410, 9600), None, det) is None
+    # the same £100 fare is a deal medium-haul but not short-haul
+    assert evaluate(_far(100, 2500, dest="ATH", country="GR"), None, det)
+    assert evaluate(_far(100, 1200, dest="MAD", country="ES"), None, det) is None
+
+
+def test_ceiling_precedence_route_then_band_then_flat():
+    from flightfinder.detector import ceiling_rule, instant_ceiling_rule
+
+    det = Detection(route_ceilings={"JP": 500})
+    assert ceiling_rule(_far(0, 9600), det) == (500, "JP route")            # route beats band
+    assert instant_ceiling_rule(_far(0, 9600), det) == (250, "ultra long-haul")  # band instant kept
+    assert ceiling_rule(_far(0, 9600, dest="BKK", country="TH"), det)[0] == 400  # band
+    assert ceiling_rule(_far(0, None, dest="BKK", country="TH"), det) == (50, "")  # unknown distance
+    off = Detection(distance_bands={"enabled": False})
+    assert ceiling_rule(_far(0, 9600, dest="BKK", country="TH"), off) == (50, "")
+    assert instant_ceiling_rule(_far(0, 9600, dest="BKK", country="TH"), off) == (25, "")
+    assert evaluate(_far(60, 9600), None, off) is None  # over the flat £50, band not used
+    assert evaluate(_far(20, 9600), None, off).instant  # under the flat £25 instant
+
+
+def test_band_ceiling_never_decreases_with_distance():
+    from flightfinder.detector import ceiling_for
+
+    det = Detection()
+    ceilings = [ceiling_for(_far(0, km, dest="XXX", country=None), det) for km in range(0, 20001, 250)]
+    assert ceilings == sorted(ceilings)
+
+
+def test_haversine_and_places_distance():
+    from flightfinder.places import Places, haversine_km
+
+    assert abs(haversine_km((51.470, -0.454), (40.641, -73.778)) - 5540) < 30  # LHR-JFK
+    assert haversine_km((10, 10), (10, 10)) == 0
+    p = Places({"LHR": ["Heathrow", "GB", 51.470, -0.454], "JFK": ["JFK", "US", 40.641, -73.778],
+                "NYC": ["New York", "US", 40.713, -74.006], "OLD": ["Old", "US"], "NUL": ["Null", "US", None, None]})
+    assert abs(p.distance_km("LHR", ["JFK", "NYC"]) - 5540) < 30
+    assert p.distance_km("LHR", ["OLD", "NYC"]) is not None  # skips codes without coordinates
+    assert p.distance_km("LHR", ["OLD", "NUL"]) is None and p.distance_km("XXX", ["JFK"]) is None
+
+
+def test_places_download_reads_coordinates_and_refreshes_cache_without_them():
+    import json
+    from datetime import datetime
+
+    from flightfinder.places import Places
+
+    class Resp:
+        def __init__(self, body):
+            self.body = body
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self.body
+
+    files = {
+        "countries": [{"code": "JP", "name": "Japan"}],
+        "airports": [{"code": "NRT", "name": "Narita", "country_code": "JP",
+                      "coordinates": {"lat": 35.77, "lon": 140.39}},
+                     {"code": "BAD", "name": "Bad", "country_code": "JP", "coordinates": {"lat": "x"}}],
+        "cities": [{"code": "TYO", "name": "Tokyo", "country_code": "JP", "coordinates": None}],
+    }
+
+    class Session:
+        calls = 0
+
+        def get(self, url, timeout=None):
+            Session.calls += 1
+            return Resp(files[url.rsplit("/", 1)[1].removesuffix(".json")])
+
+    s = Store()
+    now = datetime(2027, 1, 5)
+    s.set_meta("places_json", json.dumps({"JP": ["Japan", ""], "TYO": ["Tokyo", "JP"]}))  # no coordinates
+    s.set_meta("places_fetched_at", now.isoformat())
+    p = Places.load(s, now, Session())
+    assert Session.calls == 3
+    assert p.coords("NRT") == (35.77, 140.39) and p.coords("BAD") is None and p.coords("TYO") is None

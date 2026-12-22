@@ -29,6 +29,7 @@ GitHub Actions (hourly)
   - [CI/CD Variables](#cicd-variables)
   - [Destination and country codes](#destination-and-country-codes)
   - [Trip length per destination (`route_nights`)](#trip-length-per-destination-route_nights)
+  - [Price ceilings by distance (`distance_bands`)](#price-ceilings-by-distance-distance_bands)
 - [Alerts on your phone](#alerts-on-your-phone)
 - [Project layout](#project-layout)
 - [Previewing email changes](#previewing-email-changes)
@@ -155,8 +156,9 @@ hourly `data` branch push counts as activity in any case.
 | `detection.min_saving_pct` | 40 | Flag fares this far below the route median. |
 | `detection.instant_saving_pct` | 60 | Email immediately at or above this saving. |
 | `detection.min_samples` | 10 | History needed per route for the % rule. |
-| `detection.ceiling_pp` | 50 | Also flag any fare at or under this price per person. |
-| `detection.instant_ceiling_pp` | 25 | Email immediately at or under this price per person. |
+| `detection.ceiling_pp` | 50 | Flag any fare at or under this price per person, when the distance is unknown or bands are off. |
+| `detection.instant_ceiling_pp` | 25 | Email immediately at or under this price per person, when the distance is unknown or bands are off. |
+| `detection.distance_bands` | on, 4 bands | Price ceilings by flight distance. See [Price ceilings by distance](#price-ceilings-by-distance-distance_bands). |
 | `detection.route_ceilings` | `{}` | Price per person ceilings per destination, route or country, e.g. `{JFK: 250, JP: 400, MAN-BKK: 300}`. Keys work like `route_nights` keys (see [Destination and country codes](#destination-and-country-codes)). |
 | `detection.realert_drop` | 10 | Re-send the same trip only if it falls by this much per person. |
 | `verification.*` | on, 8 per run | Google Flights check settings. |
@@ -176,6 +178,7 @@ them under Settings > Secrets and variables > Actions > **Variables** (not Secre
 | `DESTINATIONS_EXCLUDE` | `GB,DUB` | `destinations.exclude`. Include `GB` to keep skipping domestic flights. |
 | `ROUTE_CEILINGS` | `JFK=250,JP=400,MAN-BKK=300` | `detection.route_ceilings` (the whole mapping) |
 | `ROUTE_NIGHTS` | `CMB=6,5-8;PKR=14,13-16` | `trip.route_nights` (the whole mapping) |
+| `DISTANCE_CEILINGS` | `1500=50/25;4000=120/60;8000=250/150;max=400/250` or `off` | `detection.distance_bands` |
 
 Use comma-separated codes: 3 letters for an airport or city, 2 letters for a country. For
 `ROUTE_CEILINGS`, each item is `KEY=PRICE` (keys as in
@@ -303,6 +306,62 @@ When the variable is set (not empty), it replaces the whole `route_nights` mappi
   - a key that isn't `DST`, `ORG-DST`, `CC` or `ORG-CC` (`COLOMBO`, `LK-CMB`)
 
   `python -m flightfinder check-config` shows the resolved ranges.
+
+### Price ceilings by distance (`distance_bands`)
+A flat £50 ceiling suits Europe but never catches a cheap flight to Japan. Distance bands give each
+trip a ceiling based on how far it flies. Distance is the great-circle distance between the departure
+airport and the destination, from the airport coordinates in the Travelpayouts reference data.
+
+Default bands (prices per person, return):
+
+| Band | Distance | Examples from the UK | Ceiling | Instant |
+| --- | --- | --- | --- | --- |
+| short-haul | under 1,500 km | Spain, France, Italy (north) | £50 | £25 |
+| medium-haul | 1,500 to 4,000 km | Rome, Lisbon, Greece, Cyprus, Egypt | £120 | £60 |
+| long-haul | 4,000 to 8,000 km | New York, Dubai, India | £250 | £150 |
+| ultra long-haul | over 8,000 km | Japan, Thailand, Australia | £400 | £250 |
+
+**Which ceiling applies.** The most specific rule wins:
+1. A `route_ceilings` / `ROUTE_CEILINGS` entry for the trip (see
+   [Destination and country codes](#destination-and-country-codes)). It replaces the band's ceiling,
+   while the band's instant ceiling still applies.
+2. The distance band.
+3. `ceiling_pp` / `instant_ceiling_pp`, when the distance is unknown (missing coordinates or the
+   reference data couldn't be downloaded) or bands are turned off.
+
+Each option in an email shows its band and distance, e.g. `Direct · JL · Ultra long-haul · 9,574 km`.
+"Why flagged" names the band, e.g. `at or under the long-haul (5,550 km) GBP 250 pp ceiling`.
+
+**In `config.yaml`:**
+```yaml
+detection:
+  distance_bands:
+    enabled: true
+    bands:                 # max_km: trips shorter than this. The last band has no max_km.
+      - {max_km: 1500, ceiling_pp: 50,  instant_ceiling_pp: 25,  name: short-haul}
+      - {max_km: 4000, ceiling_pp: 120, instant_ceiling_pp: 60,  name: medium-haul}
+      - {max_km: 8000, ceiling_pp: 250, instant_ceiling_pp: 150, name: long-haul}
+      - {ceiling_pp: 400, instant_ceiling_pp: 250, name: ultra long-haul}
+```
+You can use any number of bands. `instant_ceiling_pp` and `name` are optional: a band without
+`instant_ceiling_pp` never triggers an instant email by price alone, and one without `name` is
+labelled by its range, e.g. `1,500-4,000 km`.
+
+**As a GitHub variable** (`DISTANCE_CEILINGS`): `KM=CEILING/INSTANT` per band, separated by `;`, and
+`max` for the last band. `/INSTANT` is optional. It replaces all the bands from `config.yaml`.
+```
+1500=50/25;4000=120/60;8000=250/150;max=400/250
+```
+Set it to `off` to turn distance bands off. Every trip then uses `ceiling_pp` and
+`instant_ceiling_pp`, except trips with a `route_ceilings` entry. Leave it empty to use
+`config.yaml`.
+
+**Rules,** checked when the config loads:
+- `max_km` values must increase, and only the last band has no `max_km`.
+- Prices must be above 0.
+- A band's instant ceiling can't be higher than its ceiling.
+
+A trip exactly on an edge (e.g. 1,500 km) falls in the band above.
 
 **Changing the schedule:** the cron line in `.github/workflows/scan.yml` controls how often GitHub
 starts a run. `scan_interval_minutes` stops runs from scanning more often than you want. To scan

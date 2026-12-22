@@ -11,7 +11,7 @@ from pathlib import Path
 
 from flightfinder.config import Config, Secrets
 from flightfinder.detector import evaluate, reprice
-from flightfinder.filters import is_preferred_length
+from flightfinder.filters import is_preferred_length, with_place_data
 from flightfinder.models import Deal, Offer, Verification
 from flightfinder.notifiers.email import GmailNotifier
 from flightfinder.notifiers.formatting import Entry, Message, digest_message, instant_alert_message
@@ -20,12 +20,16 @@ from flightfinder.scanner import plan_instant
 from flightfinder.store import RouteStats
 
 PLACES = Places({
-    "MAD": ["Madrid", "ES"], "ROM": ["Rome", "IT"], "LIS": ["Lisbon", "PT"], "BCN": ["Barcelona", "ES"],
-    "ATH": ["Athens", "GR"], "NYC": ["New York", "US"], "MAN": ["Manchester", "GB"],
-    "BHX": ["Birmingham", "GB"], "STN": ["London Stansted", "GB"], "LGW": ["London Gatwick", "GB"],
-    "LTN": ["London Luton", "GB"], "LHR": ["London Heathrow", "GB"],
+    # code: [name, country, lat, lon]
+    "MAD": ["Madrid", "ES", 40.472, -3.561], "ROM": ["Rome", "IT", 41.900, 12.496],
+    "LIS": ["Lisbon", "PT", 38.774, -9.134], "BCN": ["Barcelona", "ES", 41.297, 2.078],
+    "ATH": ["Athens", "GR", 37.936, 23.947], "NYC": ["New York", "US", 40.713, -74.006],
+    "TYO": ["Tokyo", "JP", 35.690, 139.692],
+    "MAN": ["Manchester", "GB", 53.354, -2.275], "BHX": ["Birmingham", "GB", 52.454, -1.748],
+    "STN": ["London Stansted", "GB", 51.885, 0.235], "LGW": ["London Gatwick", "GB", 51.148, -0.190],
+    "LTN": ["London Luton", "GB", 51.875, -0.368], "LHR": ["London Heathrow", "GB", 51.470, -0.454],
     "ES": ["Spain", ""], "IT": ["Italy", ""], "PT": ["Portugal", ""], "GR": ["Greece", ""],
-    "US": ["United States", ""], "GB": ["United Kingdom", ""],
+    "US": ["United States", ""], "GB": ["United Kingdom", ""], "JP": ["Japan", ""],
 })
 GOOGLE_URL = "https://www.google.com/travel/flights"
 
@@ -41,6 +45,7 @@ SAMPLES = [
     ("STN", "BCN", 58, 80, 4, 110, 58, 0, "FR"),
     ("LTN", "ATH", 79, 95, 7, 150, 81, 0, "W6"),
     ("LHR", "NYC", 240, 120, 9, 520, 252, 1, "AA"),
+    ("LHR", "TYO", 390, 150, 12, 900, None, 1, "JL"),
 ]
 
 
@@ -58,8 +63,9 @@ def _deal(sample: tuple, config: Config, today: date) -> Deal | None:
         origin, dest, depart, depart + timedelta(days=nights), float(price), config.preferences.currency,
         transfers=stops, return_transfers=stops, airline=airline,
         link=f"https://www.aviasales.com/search/{origin}{depart:%d%m}{dest}{depart + timedelta(days=nights):%d%m}1",
-        origin_airport=origin, destination_airport=dest, destination_country=PLACES.country(dest),
+        origin_airport=origin, destination_airport=dest,
     )
+    offer = with_place_data(offer, PLACES)  # country and distance, as a scan does
     det = config.detection
     stats = RouteStats(float(usual), max(det.min_samples, 20)) if usual else None
     deal = evaluate(offer, stats, det)

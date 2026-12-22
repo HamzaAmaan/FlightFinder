@@ -16,12 +16,19 @@ def add_months(d: date, months: int) -> date:
     return date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
 
 
-def with_country(offer: Offer, places: Places) -> Offer:
-    """Fill in the destination's 2-letter country code from the place data, when known."""
-    if offer.destination_country:
-        return offer
-    country = next((c for c in (places.country(x) for x in offer.dest_codes) if c), None)
-    return replace(offer, destination_country=country) if country else offer
+def with_place_data(offer: Offer, places: Places) -> Offer:
+    """Fill in the destination country and flight distance from the place data, when known."""
+    changes: dict = {}
+    if not offer.destination_country:
+        country = next((c for c in (places.country(x) for x in offer.dest_codes) if c), None)
+        if country:
+            changes["destination_country"] = country
+    if offer.distance_km is None:
+        # prefer the exact airport, then the city code
+        km = places.distance_km(offer.origin, list(reversed(offer.dest_codes)))
+        if km is not None:
+            changes["distance_km"] = round(km)
+    return replace(offer, **changes) if changes else offer
 
 
 def nights_range(offer: Offer, config: Config):
@@ -35,7 +42,7 @@ def is_preferred_length(offer: Offer, config: Config) -> bool:
 
 
 def keep(offer: Offer, config: Config, today: date) -> bool:
-    """`offer` should already have its country (see with_country) for country rules to apply."""
+    """`offer` should already have its country (see with_place_data) for country rules to apply."""
     if offer.depart_date <= today or offer.depart_date > add_months(today, config.trip.months_ahead):
         return False
     nights = nights_range(offer, config)
@@ -51,10 +58,10 @@ def keep(offer: Offer, config: Config, today: date) -> bool:
 
 
 def apply_filters(offers: list[Offer], config: Config, places: Places, today: date) -> list[Offer]:
-    """Kept offers, each with destination_country filled in where known."""
+    """Kept offers, each with destination_country and distance_km filled in where known."""
     out = []
     for o in offers:
-        o = with_country(o, places)
+        o = with_place_data(o, places)
         if keep(o, config, today):
             out.append(o)
     return out

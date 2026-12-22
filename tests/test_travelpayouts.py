@@ -161,3 +161,14 @@ def test_filters_use_country_codes_and_attach_country():
     # country nights rule
     cfg = Config(trip={"route_nights": {"LK": "10-12"}})
     assert {o.destination for o in apply_filters(offers, cfg, places, today)} == {"HND", "NRT", "ICN"}
+
+
+def test_filters_attach_distance():
+    from conftest import make_offer
+
+    places = Places({"MAN": ["Manchester", "GB", 53.354, -2.275], "NRT": ["Narita", "JP", 35.77, 140.39],
+                     "TYO": ["Tokyo", "JP", 35.69, 139.69]})
+    o = make_offer(origin="MAN", dest="TYO", nights=6, days_out=30, destination_airport="NRT")
+    (kept,) = apply_filters([o], Config(), places, date(2027, 1, 5))
+    assert kept.destination_country == "JP" and 9000 < kept.distance_km < 10000
+    assert isinstance(kept.distance_km, int)

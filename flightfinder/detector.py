@@ -4,18 +4,40 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 
-from flightfinder.config import Detection, route_keys
+from flightfinder.config import Detection, DistanceBand, route_keys
 from flightfinder.models import Deal, Offer
 from flightfinder.store import RouteStats
 
 
-def ceiling_for(offer: Offer, det: Detection) -> float | None:
-    """Most specific route ceiling (ORG-DST, DST, ORG-CC, CC), else the general ceiling."""
+def band_for(offer: Offer, det: Detection) -> tuple[DistanceBand, str] | None:
+    """The offer's distance band and its name, when bands are on and the distance is known."""
+    if not det.distance_bands.enabled or offer.distance_km is None:
+        return None
+    return det.distance_bands.band_for(offer.distance_km)
+
+
+def ceiling_rule(offer: Offer, det: Detection) -> tuple[float | None, str]:
+    """(ceiling, label). Most specific wins: a route_ceilings key, then the distance band, then ceiling_pp."""
     rc = det.route_ceilings
     for key in route_keys(offer.origin, offer.dest_codes, offer.destination_country):
         if key in rc:
-            return rc[key]
-    return det.ceiling_pp
+            return rc[key], f"{key} route"
+    band = band_for(offer, det)
+    if band is not None:
+        return band[0].ceiling_pp, f"{band[1]} ({offer.distance_km:,.0f} km)"
+    return det.ceiling_pp, ""
+
+
+def instant_ceiling_rule(offer: Offer, det: Detection) -> tuple[float | None, str]:
+    """(instant ceiling, label): the distance band's, else instant_ceiling_pp."""
+    band = band_for(offer, det)
+    if band is not None:
+        return band[0].instant_ceiling_pp, band[1]
+    return det.instant_ceiling_pp, ""
+
+
+def ceiling_for(offer: Offer, det: Detection) -> float | None:
+    return ceiling_rule(offer, det)[0]
 
 
 def saving_pct(price: float, median: float) -> float:
@@ -37,16 +59,24 @@ def evaluate(offer: Offer, stats: RouteStats | None, det: Detection) -> Deal | N
         if saving >= det.instant_saving_pct:
             instant = True
 
-    ceiling = ceiling_for(offer, det)
+    cur = offer.currency
+    ceiling, label = ceiling_rule(offer, det)
     if ceiling is not None and offer.price_pp <= ceiling:
-        reasons.append(f"at or under the {offer.currency} {ceiling:.0f} pp ceiling")
-    if det.instant_ceiling_pp is not None and offer.price_pp <= det.instant_ceiling_pp:
-        reasons.append(f"at or under the instant ceiling of {offer.currency} {det.instant_ceiling_pp:.0f} pp")
+        where = f"{label} " if label else ""
+        reasons.append(f"at or under the {where}{cur} {ceiling:.0f} pp ceiling")
+    instant_ceiling, instant_label = instant_ceiling_rule(offer, det)
+    if instant_ceiling is not None and offer.price_pp <= instant_ceiling:
+        where = f"{instant_label} " if instant_label else ""
+        reasons.append(f"at or under the {where}instant ceiling of {cur} {instant_ceiling:.0f} pp")
         instant = True
 
     if not reasons:
         return None
-    return Deal(offer=offer, median_pp=median, saving_pct=saving, reasons=reasons, instant=instant)
+    band = band_for(offer, det)
+    return Deal(
+        offer=offer, median_pp=median, saving_pct=saving, reasons=reasons, instant=instant,
+        band=band[1] if band else None,
+    )
 
 
 def detect(
