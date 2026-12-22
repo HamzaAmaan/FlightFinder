@@ -35,8 +35,8 @@ detection:
   realert_drop: 10         # re-send the same trip only if price falls by this much per person
 
 verification:
-  enabled: false
-  max_per_run: 8           # cap on Google Flights lookups per run
+  enabled: true
+  max_per_run: 0           # cap on Google Flights lookups per run
   timeout_seconds: 25
   tolerance_pct: 25        # reject if Google's price is this much higher than the cached price
 
