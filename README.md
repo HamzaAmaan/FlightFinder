@@ -80,6 +80,7 @@ python -m flightfinder scan --dry-run       # lists deals, sends and writes noth
 python -m flightfinder scan --force         # a real run
 python -m flightfinder stats                # tracked routes and medians
 python -m flightfinder preview --open      # sample instant + digest emails in previews/ (sends nothing)
+python scripts/time_checks.py              # time the Travelpayouts step and Google checks; suggests max_per_run
 ```
 
 > **Verify the API once.** The Travelpayouts parser was built from its published documentation but
@@ -447,6 +448,8 @@ ruff check .
 - `TRAVELPAYOUTS_TOKEN is not set` / `rejected the token`: check the secret or `.env`.
 - Gmail `Username and Password not accepted`: use the 16-character **app password**, not your normal
   password, and make sure 2-Step Verification is on.
+- Not sure what `verification.max_per_run` to use: run `python scripts/time_checks.py` on a normal
+  (non-corporate) network. It times the Travelpayouts step and some Google checks, then suggests a value.
 - Many "not verified" labels: Google Flights blocked or changed. The scan still works; verification
   can be disabled with `verification.enabled: false`.
 - No deals for days: check `stats` for tracked routes. If it's empty, the API returned nothing;
