@@ -121,3 +121,45 @@ def test_route_ceilings_by_country():
 
     assert evaluate(kix("BHX"), None, det)  # under the JP ceiling of 400
     assert evaluate(kix("MAN"), None, det) is None  # over the MAN-JP ceiling of 350
+
+
+def test_places_download_includes_countries_and_refreshes_old_cache():
+    import json
+    from datetime import datetime
+
+    from flightfinder.places import Places
+
+    class Resp:
+        def __init__(self, body):
+            self.body = body
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self.body
+
+    files = {
+        "countries": [{"code": "JP", "name": "Japan"}],
+        "airports": [{"code": "KIX", "name": "Kansai", "country_code": "JP"}],
+        "cities": [{"code": "OSA", "name": "Osaka", "country_code": "JP"}],
+    }
+
+    class Session:
+        calls = 0
+
+        def get(self, url, timeout=None):
+            Session.calls += 1
+            return Resp(files[url.rsplit("/", 1)[1].removesuffix(".json")])
+
+    s = Store()
+    now = datetime(2027, 1, 5)
+    # an old cache without country names, fetched recently, is still refreshed
+    s.set_meta("places_json", json.dumps({"OSA": ["Osaka", "JP"]}))
+    s.set_meta("places_fetched_at", now.isoformat())
+    p = Places.load(s, now, Session())
+    assert Session.calls == 3
+    assert p.name("OSA") == "Osaka" and p.country("KIX") == "JP" and p.country_name("JP") == "Japan"
+    # now cached with countries: no further download
+    Places.load(s, now, Session())
+    assert Session.calls == 3

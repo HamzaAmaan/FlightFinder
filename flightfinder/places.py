@@ -1,4 +1,8 @@
-"""IATA code -> name and country lookup, from Travelpayouts' public reference files."""
+"""Code -> name and country lookup, from Travelpayouts' public reference files.
+
+Airport and city codes (3 letters) map to [name, country_code]. Country codes (2 letters) map to
+[country_name, ""]. The two never clash because of their lengths.
+"""
 from __future__ import annotations
 
 import json
@@ -31,6 +35,14 @@ class Places:
         entry = self._data.get(code.upper())
         return entry[1] if entry and len(entry) > 1 and entry[1] else None
 
+    def country_name(self, country_code: str) -> str | None:
+        """'JP' -> 'Japan', or None when unknown."""
+        entry = self._data.get(country_code.upper())
+        return entry[0] if entry and entry[0] else None
+
+    def has_countries(self) -> bool:
+        return any(len(code) == 2 for code in self._data)
+
     def __len__(self) -> int:
         return len(self._data)
 
@@ -46,6 +58,8 @@ class Places:
                 stale = now - datetime.fromisoformat(fetched) > REFRESH_AFTER
             except ValueError:
                 stale = True
+            if not cls(data).has_countries():
+                stale = True  # cache from before country names were added
         if stale:
             try:
                 fresh = _download(session or make_session())
@@ -58,9 +72,16 @@ class Places:
         return cls(data)
 
 
+def flag(country_code: str | None) -> str:
+    """'JP' -> the Japanese flag emoji (regional indicator letters). '' when not a 2-letter code."""
+    if not country_code or len(country_code) != 2 or not country_code.isalpha():
+        return ""
+    return "".join(chr(0x1F1E6 + ord(c) - ord("A")) for c in country_code.upper())
+
+
 def _download(session: requests.Session) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
-    for file in ("airports", "cities"):  # cities last so city names win for shared codes
+    for file in ("countries", "airports", "cities"):  # cities last so city names win for shared codes
         resp = session.get(DATA_URL.format(name=file), timeout=30)
         resp.raise_for_status()
         for rec in resp.json():

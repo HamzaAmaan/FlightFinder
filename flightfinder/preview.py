@@ -24,6 +24,8 @@ PLACES = Places({
     "ATH": ["Athens", "GR"], "NYC": ["New York", "US"], "MAN": ["Manchester", "GB"],
     "BHX": ["Birmingham", "GB"], "STN": ["London Stansted", "GB"], "LGW": ["London Gatwick", "GB"],
     "LTN": ["London Luton", "GB"], "LHR": ["London Heathrow", "GB"],
+    "ES": ["Spain", ""], "IT": ["Italy", ""], "PT": ["Portugal", ""], "GR": ["Greece", ""],
+    "US": ["United States", ""], "GB": ["United Kingdom", ""],
 })
 GOOGLE_URL = "https://www.google.com/travel/flights"
 

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from html import escape
 
 from flightfinder.models import Deal
-from flightfinder.places import Places
+from flightfinder.places import Places, flag
 
 WARNING = (
     "Mistake fares are often cancelled by the airline. If you book, book now, "
@@ -208,10 +208,18 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'s' if n != 1 else ''}"
 
 
+def _country_label(group: RouteGroup, places: Places) -> str:
+    """' - Japan 🇯🇵' for the group's destination, or '' when the country is unknown."""
+    cc = group.cheapest.offer.destination_country or places.country(group.destination)
+    if not cc:
+        return ""
+    return f" - {places.country_name(cc) or cc} {flag(cc)}".rstrip()
+
+
 def _group_heading(group: RouteGroup, places: Places, total: int) -> str:
     dest = places.name(group.destination)
     code = f" ({group.destination})" if dest != group.destination else ""
-    return f"{dest}{code}: {_from_phrase(group)} · {_plural(total, 'option')}"
+    return f"{dest}{code}{_country_label(group, places)}: {_from_phrase(group)} · {_plural(total, 'option')}"
 
 
 def _overflow_line(extra: list[Entry]) -> str:

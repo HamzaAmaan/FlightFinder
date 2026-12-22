@@ -88,7 +88,7 @@ def test_unverified_shows_cached_price_only():
 def test_digest_message():
     m = digest_message([(deal(), None), (deal(30), "https://g")], 2, PLACES, "Mon 05 Jan")
     assert "2 deals to 1 destination" in m.subject and m.text.count("per person") == 2
-    assert "== Madrid (MAD): from £30pp (70% off) · 2 options ==" in m.text
+    assert "== Madrid (MAD) - ES 🇪🇸: from £30pp (70% off) · 2 options ==" in m.text  # no name: code
     assert "-" * 40 not in m.text  # one destination, no separator
 
 
@@ -98,14 +98,14 @@ def _deal_to(dest, price, origin="MAN", days_out=30):
 
 
 def test_digest_groups_by_destination_across_origins_and_caps_options():
-    places = Places({"MAD": ["Madrid", "ES"], "ROM": ["Rome", "IT"]})
+    places = Places({"MAD": ["Madrid", "ES"], "ROM": ["Rome", "IT"], "ES": ["Spain", ""], "IT": ["Italy", ""]})
     entries = [_deal_to("MAD", 45, "MAN"), _deal_to("MAD", 38, "STN", 40), _deal_to("ROM", 20),
                _deal_to("MAD", 50, "BHX", 50), _deal_to("MAD", 55, "LGW", 60)]
     m = digest_message(entries, 2, places, "Mon 05 Jan", max_options=2)
     assert "5 deals to 2 destinations" in m.subject and "best Rome 80% off" in m.subject
     text = m.text
     assert text.index("== Rome") < text.index("== Madrid")  # best saving first
-    madrid = text[text.index("== Madrid (MAD): from £38pp (62% off) · 4 options =="):]
+    madrid = text[text.index("== Madrid (MAD) - Spain 🇪🇸: from £38pp (62% off) · 4 options =="):]
     summary, details = madrid.split("Details:", 1)
     # summary: one dates -> price line per shown option, cheapest first, plus the overflow line
     lines = [ln for ln in summary.splitlines() if ln.strip().startswith("•")]
@@ -115,7 +115,7 @@ def test_digest_groups_by_destination_across_origins_and_caps_options():
     assert "· from STN (STN)" in details  # origin shown on each detail block
     assert details.count("per person") == 2 and details.count("Aviasales (recent-search cache)") == 2
     assert "(BHX)" not in madrid.split("-" * 40)[0]
-    assert "<h2" in m.html and "Madrid (MAD): from £38pp" in m.html and "Details" in m.html
+    assert "<h2" in m.html and "Madrid (MAD) - Spain 🇪🇸: from £38pp" in m.html and "Details" in m.html
 
 
 def test_instant_alert_message_subjects_and_layout():
@@ -189,3 +189,27 @@ def test_subject_prefix_on_every_email_and_not_doubled():
     subjects = [m["Subject"] for m in FakeSMTP.sent]
     assert subjects[0].startswith("FlightFinder: ✈️ Digest: 1 deal") and subjects[1] == "FlightFinder: ⚠️ Scan failed"
     assert with_prefix("FlightFinder: x") == "FlightFinder: x"
+
+
+def test_flag():
+    from flightfinder.places import flag
+
+    assert flag("JP") == "🇯🇵" and flag("gb") == "🇬🇧"
+    assert flag(None) == "" and flag("") == "" and flag("JPN") == "" and flag("1A") == ""
+
+
+def test_heading_shows_country_name_and_flag():
+    from dataclasses import replace
+
+    places = Places({"OSA": ["Osaka", "JP"], "JP": ["Japan", ""]})
+    d = evaluate(make_offer(dest="OSA", price=585), None, Config(detection={"ceiling_pp": 600}).detection)
+    m = digest_message([(d, None)], 2, places, "Mon 05 Jan")
+    assert "== Osaka (OSA) - Japan 🇯🇵: from £585pp · 1 option ==" in m.text
+    assert "Osaka (OSA) - Japan 🇯🇵: from £585pp" in m.html
+    # country already attached to the offer wins over the place lookup
+    d2 = evaluate(replace(make_offer(dest="KIX", price=585), destination_country="JP"), None,
+                  Config(detection={"ceiling_pp": 600}).detection)
+    assert "== KIX - Japan 🇯🇵:" in digest_message([(d2, None)], 2, places, "x").text
+    # unknown country: no country part at all
+    d3 = evaluate(make_offer(dest="XXX", price=585), None, Config(detection={"ceiling_pp": 600}).detection)
+    assert "== XXX: from £585pp" in digest_message([(d3, None)], 2, places, "x").text
