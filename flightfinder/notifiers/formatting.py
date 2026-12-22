@@ -76,6 +76,7 @@ def _details(deal: Deal, travellers: int, places: Places, google_url: str | None
         "prices": _price_rows(deal, travellers, google_url),
         "price_note": _price_note(deal),
         "reasons": "; ".join(deal.reasons),
+        "preferred": deal.preferred_length,
     }
 
 
@@ -95,8 +96,12 @@ def subject_for(deal: Deal, places: Places) -> str:
 
 # ---- one option, in full ---------------------------------------------------------------------
 
+PREFERRED_MARK = "★ preferred length"
+
+
 def _detail_title(d: dict) -> str:
-    return f"{d['dates']} · from {d['origin']} ({d['origin_code']})"
+    title = f"{d['dates']} · from {d['origin']} ({d['origin_code']})"
+    return f"{title} · {PREFERRED_MARK}" if d["preferred"] else title
 
 
 def _deal_text(d: dict) -> str:
@@ -163,14 +168,14 @@ Entry = tuple[Deal, str | None]  # (deal, Google Flights URL)
 
 @dataclass
 class RouteGroup:
-    """All deals to one destination, from any origin, cheapest first."""
+    """All deals to one destination, from any origin. Preferred trip lengths first, then cheapest."""
 
     destination: str
     entries: list[Entry]
 
     @property
     def cheapest(self) -> Deal:
-        return self.entries[0][0]
+        return min(self.entries, key=lambda e: e[0].price_pp)[0]
 
     @property
     def best_saving(self) -> float:
@@ -183,7 +188,10 @@ def group_by_route(entries: list[Entry]) -> list[RouteGroup]:
     for deal, url in entries:
         buckets.setdefault(deal.offer.destination, []).append((deal, url))
     groups = [
-        RouteGroup(dest, sorted(items, key=lambda e: (e[0].price_pp, e[0].offer.depart_date)))
+        RouteGroup(
+            dest,
+            sorted(items, key=lambda e: (not e[0].preferred_length, e[0].price_pp, e[0].offer.depart_date)),
+        )
         for dest, items in buckets.items()
     ]
     groups.sort(key=lambda g: (-g.best_saving, g.cheapest.price_pp))
@@ -215,7 +223,8 @@ def _overflow_line(extra: list[Entry]) -> str:
 
 def _summary_line(d: dict) -> str:
     saving = f"  {d['saving']} off" if d["saving"] else ""
-    return f"{d['dates_short']}  {d['origin_code']}  {d['pp']}pp ({d['total']} total){saving}"
+    star = "  ★" if d["preferred"] else ""
+    return f"{d['dates_short']}  {d['origin_code']}  {d['pp']}pp ({d['total']} total){saving}{star}"
 
 
 def _render_group(
@@ -242,7 +251,8 @@ def _render_group(
         f"<tr><td style='padding:3px 12px 3px 0'>{escape(p['dates_short'])}</td>"
         f"<td style='padding:3px 12px 3px 0'>{escape(p['origin_code'])}</td>"
         f"<td style='padding:3px 12px 3px 0'><b>{escape(p['pp'])}pp</b> ({escape(p['total'])} total)</td>"
-        f"<td style='padding:3px 0;color:#0a7d32'>{escape(p['saving'] + ' off') if p['saving'] else ''}</td></tr>"
+        f"<td style='padding:3px 12px 3px 0;color:#0a7d32'>{escape(p['saving'] + ' off') if p['saving'] else ''}</td>"
+        f"<td style='padding:3px 0;color:#b8860b'>{escape(PREFERRED_MARK) if p['preferred'] else ''}</td></tr>"
         for p in parts
     )
     html = (

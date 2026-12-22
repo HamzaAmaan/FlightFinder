@@ -46,16 +46,95 @@ class Destinations(_Base):
         return v
 
 
+def _route_key(key: str) -> str:
+    """Normalise and validate a 'DST' or 'ORG-DST' key."""
+    k = key.strip().upper()
+    parts = k.split("-")
+    if not (1 <= len(parts) <= 2 and all(IATA_RE.match(p) for p in parts)):
+        raise ValueError(f"'{key}' must be 'DST' or 'ORG-DST' (3-letter IATA codes)")
+    return k
+
+
+def parse_nights(value: str) -> dict[str, int]:
+    """Parse 'PREFERRED,MIN-MAX', 'MIN-MAX' or 'N' (exactly N nights) into a NightRange dict."""
+    preferred: int | None = None
+    bounds: tuple[int, int] | None = None
+    for part in (p.strip() for p in str(value).split(",")):
+        m = re.fullmatch(r"(\d+)\s*-\s*(\d+)", part)
+        if m and bounds is None:
+            bounds = (int(m.group(1)), int(m.group(2)))
+        elif part.isdigit() and preferred is None:
+            preferred = int(part)
+        else:
+            raise ValueError(
+                f"nights '{value}' should look like 6,5-8 (preferred, then range), 5-8 or 6"
+            )
+    if bounds is None:
+        if preferred is None:
+            raise ValueError(f"nights '{value}' is empty")
+        bounds = (preferred, preferred)
+    out = {"min": bounds[0], "max": bounds[1]}
+    if preferred is not None:
+        out["preferred"] = preferred
+    return out
+
+
+class NightRange(_Base):
+    """Trip length for one destination or route, in nights."""
+
+    min: int = Field(ge=1)
+    max: int = Field(ge=1)
+    preferred: int | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_shorthand(cls, v):
+        if isinstance(v, bool):
+            raise ValueError("nights must be a number or a string like 6,5-8")
+        if isinstance(v, int):
+            return {"min": v, "max": v, "preferred": v}
+        if isinstance(v, str):
+            return parse_nights(v)
+        return v
+
+    @model_validator(mode="after")
+    def _check(self) -> NightRange:
+        if self.min > self.max:
+            raise ValueError(f"night range {self.min}-{self.max}: min must be <= max")
+        if self.preferred is not None and not self.min <= self.preferred <= self.max:
+            raise ValueError(f"preferred {self.preferred} nights is outside {self.min}-{self.max}")
+        return self
+
+
 class Trip(_Base):
     months_ahead: int = Field(9, ge=1, le=11)
     min_nights: int = Field(3, ge=1)
     max_nights: int = Field(14, ge=1)
+    # Per destination ('CMB') or route ('MAN-CMB') trip length; replaces min/max_nights there.
+    route_nights: dict[str, NightRange] = Field(default_factory=dict)
+
+    @field_validator("route_nights", mode="before")
+    @classmethod
+    def _keys(cls, v):
+        if not isinstance(v, dict):
+            raise ValueError("route_nights must be a mapping like {CMB: '6,5-8'}")
+        return {_route_key(str(k)): val for k, val in v.items()}
 
     @model_validator(mode="after")
     def _order(self) -> Trip:
         if self.min_nights > self.max_nights:
             raise ValueError("min_nights must be <= max_nights")
         return self
+
+    def nights_for(self, origin: str, destinations: list[str]) -> NightRange:
+        """Range for a trip: route key first, then destination key, else the global range."""
+        for dest in destinations:
+            if (r := self.route_nights.get(f"{origin}-{dest}")) is not None:
+                return r
+        for dest in destinations:
+            if (r := self.route_nights.get(dest)) is not None:
+                return r
+        return NightRange(min=self.min_nights, max=self.max_nights)
 
 
 class Preferences(_Base):
@@ -91,14 +170,7 @@ class Detection(_Base):
     @field_validator("route_ceilings")
     @classmethod
     def _keys(cls, v: dict[str, float]) -> dict[str, float]:
-        out: dict[str, float] = {}
-        for key, val in v.items():
-            k = key.strip().upper()
-            parts = k.split("-")
-            if not (1 <= len(parts) <= 2 and all(IATA_RE.match(p) for p in parts)):
-                raise ValueError(f"route_ceilings key '{key}' must be 'DST' or 'ORG-DST'")
-            out[k] = float(val)
-        return out
+        return {_route_key(key): float(val) for key, val in v.items()}
 
     @model_validator(mode="after")
     def _order(self) -> Detection:
@@ -225,16 +297,22 @@ LIST_OVERRIDES = {
     "DESTINATIONS_INCLUDE": ("destinations", "include"),
     "DESTINATIONS_EXCLUDE": ("destinations", "exclude"),
 }
-# KEY=PRICE pairs, e.g. "JFK=250,MAN-BKK=300". Replaces the whole mapping.
+# KEY=VALUE pairs. Replaces the whole mapping. Values are validated by the config model.
 MAP_OVERRIDES = {
-    "ROUTE_CEILINGS": ("detection", "route_ceilings"),
+    "ROUTE_CEILINGS": ("detection", "route_ceilings"),  # JFK=250,MAN-BKK=300
+    "ROUTE_NIGHTS": ("trip", "route_nights"),  # CMB=6,5-8;PKR=14,13-16 (values contain commas)
 }
+SEMICOLON_SEPARATED = {"ROUTE_NIGHTS"}
 
 
 def env_list(name: str) -> list[str] | None:
-    """Parse a comma- or space-separated env var. None when unset or blank."""
+    """Parse a comma- or space-separated env var (';' for SEMICOLON_SEPARATED). None when blank."""
     raw = os.environ.get(name, "")
-    items = [x for x in re.split(r"[,\s]+", raw) if x]
+    if name in SEMICOLON_SEPARATED:
+        items = [re.sub(r"\s+", "", x) for x in raw.split(";")]
+        items = [x for x in items if x]
+    else:
+        items = [x for x in re.split(r"[,\s]+", raw) if x]
     return items or None
 
 
@@ -244,7 +322,8 @@ def parse_pairs(name: str, items: list[str]) -> dict[str, str]:
     for item in items:
         key, sep, value = item.replace(":", "=").partition("=")
         if not sep or not key or not value:
-            raise ConfigError(f"{name}: '{item}' should look like ROUTE=PRICE, e.g. JFK=250 or MAN-BKK=300")
+            example = "CMB=6,5-8" if name == "ROUTE_NIGHTS" else "JFK=250 or MAN-BKK=300"
+            raise ConfigError(f"{name}: '{item}' should look like ROUTE=VALUE, e.g. {example}")
         out[key] = value
     return out
 

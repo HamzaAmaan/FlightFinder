@@ -8,7 +8,14 @@ from datetime import UTC, datetime
 
 from dotenv import load_dotenv
 
-from flightfinder.config import Config, ConfigError, Secrets, active_overrides, load_config
+from flightfinder.config import (
+    SEMICOLON_SEPARATED,
+    Config,
+    ConfigError,
+    Secrets,
+    active_overrides,
+    load_config,
+)
 from flightfinder.models import Deal
 from flightfinder.notifiers.email import GmailNotifier
 from flightfinder.notifiers.formatting import Message, instant_message, money
@@ -35,6 +42,8 @@ def _print_deals(result: ScanResult, config: Config, places: Places) -> None:
         v = d.verification.status if d.verification else "not checked"
         saving = f"{d.saving_pct:.0f}% off" if d.saving_pct is not None else "no history yet"
         tag = "INSTANT" if d.instant else "digest "
+        if d.preferred_length:
+            saving += " ★preferred"
         google = f" google={money(d.google_price_pp, o.currency)}pp" if d.google_price_pp is not None else ""
         print(
             f"[{tag}] {o.origin}->{places.name(o.destination)} ({o.destination}) "
@@ -51,7 +60,8 @@ def cmd_check_config(args: argparse.Namespace) -> int:
     if not overrides:
         print("  none (using config.yaml)")
     for name, items in overrides.items():
-        print(f"  {name} = {', '.join(items)}")
+        sep = "; " if name in SEMICOLON_SEPARATED else ", "
+        print(f"  {name} = {sep.join(items)}")
     secrets = Secrets.from_env()
     print("\nSecrets present:")
     print(f"  TRAVELPAYOUTS_TOKEN : {'yes' if secrets.provider_token else 'NO'}")

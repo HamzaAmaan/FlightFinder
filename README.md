@@ -95,6 +95,20 @@ it back as a single commit, so the repo doesn't grow. Don't delete that branch u
 reset history. A failed run emails you (if email is working). GitHub also emails the repo owner
 about failed scheduled runs.
 
+### Resetting the database
+The database holds price history, which alerts were already sent, and deals waiting for the digest
+(see `flightfinder/store.py`). To start from scratch:
+
+- **On GitHub:** delete the `data` branch, either from the repo's **Branches** page (bin icon) or
+  with `git push origin --delete data`. The next run starts with an empty database. Make sure no
+  scan is running first (check the Actions tab), or that run will push its copy back when it ends.
+- **Locally:** delete `data/flightfinder.db`. The local and GitHub databases are separate.
+- **Alerts only, keeping price history (local):**
+  `sqlite3 data/flightfinder.db "DELETE FROM alerts; DELETE FROM meta WHERE key IN ('last_digest_date','last_scan_at');"`
+
+After a full reset you'll get alerts again for deals you've already seen, and the "% below usual"
+rule needs a few days of scans to rebuild history. Until then only the price ceilings fire.
+
 ### Free-minutes budget
 Private repos get 2,000 free Actions minutes a month. An hourly job is about 720 runs, so each run
 must average under about 2.7 minutes. `schedule.max_runtime_seconds` (default 100) stops scanning
@@ -115,7 +129,8 @@ hourly `data` branch push counts as activity in any case.
 | `destinations.include` / `exclude` | empty | Airport/city IATA codes. Empty include = anywhere. |
 | `destinations.include_countries` / `exclude_countries` | `[]` / `[GB]` | ISO country codes. |
 | `trip.months_ahead` | 9 | How far ahead to search (1-11). |
-| `trip.min_nights` / `max_nights` | 3 / 14 | Trip length. |
+| `trip.min_nights` / `max_nights` | 3 / 14 | Trip length in nights, for destinations not in `route_nights`. |
+| `trip.route_nights` | `{}` | Trip length per destination or route. See [Trip length per destination](#trip-length-per-destination-route_nights). |
 | `preferences.cabin`, `max_stops`, `currency`, `market` | economy, 1, GBP, gb | Fare preferences. |
 | `detection.min_saving_pct` | 40 | Flag fares this far below the route median. |
 | `detection.instant_saving_pct` | 60 | Email immediately at or above this saving. |
@@ -139,13 +154,81 @@ Secrets and variables > Actions > **Variables**:
 | `DESTINATIONS_INCLUDE` | `MAD,BCN,LIS,ROM` | `destinations.include` (only these destinations) |
 | `DESTINATIONS_EXCLUDE` | `DUB,AMS` | `destinations.exclude` |
 | `ROUTE_CEILINGS` | `JFK=250,MAN-BKK=300` | `detection.route_ceilings` (the whole mapping) |
+| `ROUTE_NIGHTS` | `CMB=6,5-8;PKR=14,13-16` | `trip.route_nights` (the whole mapping) |
 
 Use comma-separated IATA airport or city codes. For `ROUTE_CEILINGS`, each item is
 `DESTINATION=PRICE` or `ORIGIN-DESTINATION=PRICE`, with the price per person in your currency.
+For `ROUTE_NIGHTS`, separate routes with `;` and give `PREFERRED,MIN-MAX` nights (see below).
 A variable that is set replaces that setting from
 `config.yaml`. One that is unset or empty leaves `config.yaml` in charge. Changes apply on the next
 run, with no commit needed. Invalid codes fail the run with a clear error. The same names work in
 `.env` locally, and `python -m flightfinder check-config` shows which overrides are active.
+
+### Trip length per destination (`route_nights`)
+Sets the allowed trip length, in nights, for specific destinations or routes. It can also set a
+preferred length. Everything not listed uses `trip.min_nights` / `max_nights`.
+
+**Values.** Every form below is accepted in `config.yaml`. The string forms also work in the
+`ROUTE_NIGHTS` variable.
+
+| Value | Allowed nights | Preferred (★) | Notes |
+| --- | --- | --- | --- |
+| `"6,5-8"` | 5 to 8 | 6 | Preferred, then range |
+| `"5-8,6"` | 5 to 8 | 6 | Same, either order |
+| `"5-8"` | 5 to 8 | none | Range only |
+| `"6"` or `6` | exactly 6 | 6 | A single number means *exactly* that many nights. For "prefer 6, allow the global range", write the range, e.g. `"6,3-14"` |
+| `{min: 5, max: 8, preferred: 6}` | 5 to 8 | 6 | Long form (YAML only) |
+| `{min: 5, max: 8}` | 5 to 8 | none | Long form without a preference |
+
+Spaces are ignored (`" 6 , 5 - 8 "` works). Nights are counted as return date minus departure date,
+so a Monday to Saturday trip is 5 nights.
+
+**Keys.**
+
+| Key | Applies to |
+| --- | --- |
+| `CMB` | Any of your origins to that destination. City or airport codes both work, e.g. `BKK`. |
+| `MAN-CMB` | Only that origin to that destination. Use the origin airport code (`STN`, not `LON`). |
+
+Keys are case-insensitive. If both a route key and a destination key match a trip, the route key
+wins. For example, with `{CMB: "6,5-8", MAN-CMB: "10-12"}`, Manchester to Colombo uses 10 to 12
+nights and every other airport to Colombo uses 5 to 8.
+
+**In `config.yaml`:**
+```yaml
+trip:
+  min_nights: 3
+  max_nights: 14
+  route_nights:
+    CMB: "6,5-8"        # Colombo: 5-8 nights, prefer 6
+    PKR: "14,13-16"     # Pokhara: 13-16 nights (beyond the global 14), prefer 14
+    MAN-BKK: "10-12"    # Manchester to Bangkok only: 10-12 nights, no preference
+    DXB: 4              # Dubai: exactly 4 nights
+```
+
+**As a GitHub variable** (`ROUTE_NIGHTS`): separate routes with `;` and use `=` (or `:`) between
+key and value. A trailing `;` is fine.
+```
+CMB=6,5-8;PKR=14,13-16;MAN-BKK=10-12;DXB=4
+```
+When the variable is set (not empty), it replaces the whole `route_nights` mapping from
+`config.yaml` instead of merging with it. Leave it empty to use `config.yaml`.
+
+**How it behaves:**
+- A listed destination uses only its own range, even outside the global one (PKR above allows 15 and
+  16 nights while the global maximum is 14).
+- Trips at the preferred length are listed first within their destination, and are marked ★ in the
+  summary lines and details. The heading's "from £X" still shows the cheapest option.
+- `route_nights` doesn't add destinations. If `destinations.include` / `DESTINATIONS_INCLUDE` is set
+  and doesn't include a destination, its `route_nights` entry is ignored. `exclude` lists still apply.
+- Invalid values stop the run with an error, including:
+  - a preferred length outside its range (`9,5-8`)
+  - a range that runs backwards (`8-5`)
+  - two single numbers (`6,7`)
+  - zero nights (`0-3`)
+  - a key that isn't `DST` or `ORG-DST` IATA codes (`COLOMBO`)
+
+  `python -m flightfinder check-config` shows the resolved ranges.
 
 **Changing the schedule:** the cron line in `.github/workflows/scan.yml` controls how often GitHub
 starts a run. `scan_interval_minutes` stops runs from scanning more often than you want. To scan

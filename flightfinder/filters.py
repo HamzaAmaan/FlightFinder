@@ -15,10 +15,25 @@ def add_months(d: date, months: int) -> date:
     return date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
 
 
+def _dest_codes(offer: Offer) -> list[str]:
+    """Destination codes to match settings against: the city/airport code, then the airport."""
+    codes = [offer.destination]
+    if offer.destination_airport and offer.destination_airport != offer.destination:
+        codes.append(offer.destination_airport)
+    return codes
+
+
+def is_preferred_length(offer: Offer, config: Config) -> bool:
+    """True when the trip matches the preferred nights set in trip.route_nights."""
+    preferred = config.trip.nights_for(offer.origin, _dest_codes(offer)).preferred
+    return preferred is not None and offer.nights == preferred
+
+
 def keep(offer: Offer, config: Config, places: Places, today: date) -> bool:
     if offer.depart_date <= today or offer.depart_date > add_months(today, config.trip.months_ahead):
         return False
-    if not (config.trip.min_nights <= offer.nights <= config.trip.max_nights):
+    nights = config.trip.nights_for(offer.origin, _dest_codes(offer))
+    if not (nights.min <= offer.nights <= nights.max):
         return False
     stops = config.preferences.max_stops
     for t in (offer.transfers, offer.return_transfers):

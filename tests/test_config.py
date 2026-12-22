@@ -73,6 +73,7 @@ def no_overrides(monkeypatch):
     monkeypatch.delenv("DESTINATIONS_INCLUDE", raising=False)
     monkeypatch.delenv("DESTINATIONS_EXCLUDE", raising=False)
     monkeypatch.delenv("ROUTE_CEILINGS", raising=False)
+    monkeypatch.delenv("ROUTE_NIGHTS", raising=False)
     return monkeypatch
 
 
@@ -122,3 +123,62 @@ def test_route_ceilings_var_rejects_bad_values(tmp_path, no_overrides, value):
     no_overrides.setenv("ROUTE_CEILINGS", value)
     with pytest.raises(ConfigError):
         load_config(_write(tmp_path, {}))
+
+
+# ---- trip.route_nights / ROUTE_NIGHTS ------------------------------------------------------
+
+from flightfinder.config import NightRange, Trip, parse_nights  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("6,5-8", {"min": 5, "max": 8, "preferred": 6}),
+        ("5-8,6", {"min": 5, "max": 8, "preferred": 6}),
+        ("5 - 8", {"min": 5, "max": 8}),
+        ("6", {"min": 6, "max": 6, "preferred": 6}),
+    ],
+)
+def test_parse_nights(value, expected):
+    assert parse_nights(value) == expected
+
+
+@pytest.mark.parametrize("value", ["", "a", "6,7", "5-8,6-9", "6;5-8", "5-"])
+def test_parse_nights_rejects(value):
+    with pytest.raises(ValueError):
+        parse_nights(value)
+
+
+def test_route_nights_yaml_forms_and_validation(tmp_path, no_overrides):
+    p = _write(tmp_path, {"trip": {"route_nights": {"cmb": "6,5-8", "MAN-PKR": 14, "BKK": {"min": 9, "max": 12}}}})
+    rn = load_config(p).trip.route_nights
+    assert rn["CMB"] == NightRange(min=5, max=8, preferred=6)
+    assert rn["MAN-PKR"] == NightRange(min=14, max=14, preferred=14)
+    assert rn["BKK"].preferred is None
+    for bad in ({"CMB": "9,5-8"}, {"CMB": "8-5"}, {"COLOMBO": "5-8"}, {"CMB": "x"}):
+        with pytest.raises(ConfigError):
+            load_config(_write(tmp_path, {"trip": {"route_nights": bad}}))
+
+
+def test_nights_for_precedence():
+    t = Trip(min_nights=3, max_nights=14, route_nights={"CMB": "6,5-8", "MAN-CMB": "10-12"})
+    assert t.nights_for("MAN", ["CMB"]) == NightRange(min=10, max=12)  # route beats destination
+    assert t.nights_for("BHX", ["CMB"]).preferred == 6
+    assert t.nights_for("BHX", ["XYZ", "CMB"]).min == 5  # matches the airport code too
+    assert t.nights_for("BHX", ["MAD"]) == NightRange(min=3, max=14)  # global
+
+
+def test_route_nights_var(tmp_path, no_overrides):
+    p = _write(tmp_path, {"trip": {"route_nights": {"BKK": "10-12"}}})
+    no_overrides.setenv("ROUTE_NIGHTS", "")
+    assert set(load_config(p).trip.route_nights) == {"BKK"}
+    no_overrides.setenv("ROUTE_NIGHTS", "CMB=6,5-8; pkr = 14,13-16 ;")
+    rn = load_config(p).trip.route_nights
+    assert set(rn) == {"CMB", "PKR"}  # replaces, not merges
+    assert rn["PKR"] == NightRange(min=13, max=16, preferred=14)
+    no_overrides.setenv("ROUTE_NIGHTS", "CMB")
+    with pytest.raises(ConfigError, match="CMB=6,5-8"):
+        load_config(p)
+    no_overrides.setenv("ROUTE_NIGHTS", "CMB=9,5-8")
+    with pytest.raises(ConfigError):
+        load_config(p)

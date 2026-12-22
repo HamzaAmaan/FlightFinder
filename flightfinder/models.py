@@ -55,6 +55,7 @@ class Deal:
     reasons: list[str] = field(default_factory=list)
     instant: bool = False
     verification: Verification | None = None
+    preferred_length: bool = False  # trip matches the preferred nights for its route
 
     @property
     def cached_price_pp(self) -> float:
@@ -96,6 +97,7 @@ def deal_to_dict(deal: Deal, google_url: str | None = None) -> dict:
         "saving_pct": deal.saving_pct,
         "reasons": deal.reasons,
         "instant": deal.instant,
+        "preferred_length": deal.preferred_length,
         "verification": None
         if v is None
         else {"status": v.status, "price_pp": v.price_pp, "note": v.note},
@@ -115,5 +117,6 @@ def deal_from_dict(data: dict) -> tuple[Deal, str | None]:
         reasons=list(data.get("reasons", [])),
         instant=bool(data.get("instant")),
         verification=Verification(**v) if v else None,
+        preferred_length=bool(data.get("preferred_length")),
     )
     return deal, data.get("google_url")

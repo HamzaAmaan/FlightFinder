@@ -17,6 +17,10 @@ trip:
   months_ahead: 9        # search departures up to this many months out
   min_nights: 3
   max_nights: 14
+  # Per destination or route trip length, replacing min/max_nights there. Value is
+  # "PREFERRED,MIN-MAX" in nights ("5-8" or "6" also work). Preferred-length trips are listed
+  # first and marked ★. Overridden by the ROUTE_NIGHTS GitHub variable when that is set.
+  route_nights: {}         # e.g. {CMB: "6,5-8", PKR: "14,13-16", MAN-BKK: "10-12"}
 
 preferences:
   cabin: economy         # economy | premium-economy | business | first

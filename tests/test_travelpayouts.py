@@ -124,3 +124,22 @@ def test_proxy_redirect_is_reported_not_retried():
     with pytest.raises(ProviderError, match="gateway.zscaler.net"):
         p.fetch_offers(Config(origins=["MAN", "BHX"]))
     assert len(s.calls) == 1
+
+
+def test_route_nights_filter():
+    from conftest import make_offer
+
+    places = Places({"CMB": ["Colombo", "LK"], "PKR": ["Pokhara", "NP"], "MAD": ["Madrid", "ES"]})
+    today = date(2027, 1, 5)
+    cfg = Config(trip={"min_nights": 3, "max_nights": 14, "route_nights": {"CMB": "6,5-8", "PKR": "14,13-16"}})
+
+    def kept(dest, nights):
+        return bool(apply_filters([make_offer(dest=dest, nights=nights, days_out=30)], cfg, places, today))
+
+    assert [n for n in range(1, 20) if kept("CMB", n)] == [5, 6, 7, 8]
+    assert [n for n in range(1, 20) if kept("PKR", n)] == [13, 14, 15, 16]  # beyond global max 14
+    assert [n for n in range(1, 20) if kept("MAD", n)] == list(range(3, 15))  # global range
+
+    # DESTINATIONS_INCLUDE wins: a route_nights entry doesn't add a destination
+    only_mad = Config(destinations={"include": ["MAD"]}, trip={"route_nights": {"CMB": "6,5-8"}})
+    assert apply_filters([make_offer(dest="CMB", nights=6, days_out=30)], only_mad, places, today) == []

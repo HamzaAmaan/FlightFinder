@@ -198,3 +198,23 @@ def test_digest_cap_when_set():
     n = FakeNotifier()
     assert maybe_send_digest(Config(email={"max_digest_deals": 2}), store, n, PLACES, NOW) == 2
     assert store.pending_alerts() == []  # all marked sent, extras dropped
+
+
+def test_preferred_length_marked_listed_first_and_kept_in_digest():
+    from flightfinder.models import deal_from_dict, deal_to_dict
+
+    cfg = Config(trip={"route_nights": {"CMB": "6,5-8"}}, destinations={"exclude_countries": []})
+    # 6-night trip is dearer than the 5-night one but should still be listed first
+    offers = [make_offer(dest="CMB", price=20, nights=5, days_out=40),
+              make_offer(dest="CMB", price=24, nights=6, days_out=50),
+              make_offer(dest="CMB", price=21, nights=9, days_out=60)]  # outside 5-8: filtered out
+    res, store, n = run(offers, store=Store(), config=cfg, now=NOW.replace(hour=6))
+    assert res.offers_kept == 2 and len(n.sent) == 1
+    text = n.sent[0].text
+    summary = text.split("Details:")[0]
+    lines = [ln for ln in summary.splitlines() if ln.strip().startswith("•")]
+    assert "£24pp" in lines[0] and lines[0].rstrip().endswith("★") and "★" not in lines[1]
+    assert "from £20pp" in summary  # heading still shows the cheapest
+    assert "★ preferred length" in text and "★ preferred length" in n.sent[0].html
+    pref = next(d for d in res.deals if d.preferred_length)
+    assert deal_from_dict(deal_to_dict(pref))[0].preferred_length is True

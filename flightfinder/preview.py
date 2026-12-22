@@ -11,6 +11,7 @@ from pathlib import Path
 
 from flightfinder.config import Config, Secrets
 from flightfinder.detector import evaluate, reprice
+from flightfinder.filters import is_preferred_length
 from flightfinder.models import Deal, Offer, Verification
 from flightfinder.notifiers.email import GmailNotifier
 from flightfinder.notifiers.formatting import Entry, Message, digest_message, instant_alert_message
@@ -62,6 +63,7 @@ def _deal(sample: tuple, config: Config, today: date) -> Deal | None:
     deal = evaluate(offer, stats, det)
     if deal is None:
         return None
+    deal.preferred_length = is_preferred_length(offer, config)
     if google is None:
         deal.verification = Verification("unverified", None, "sample: check skipped")
         return deal

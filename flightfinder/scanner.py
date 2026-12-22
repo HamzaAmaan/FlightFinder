@@ -9,7 +9,7 @@ from datetime import datetime
 
 from flightfinder.config import Config
 from flightfinder.detector import detect, reprice
-from flightfinder.filters import apply_filters
+from flightfinder.filters import apply_filters, is_preferred_length
 from flightfinder.models import Deal, deal_from_dict, deal_to_dict
 from flightfinder.notifiers.email import Notifier
 from flightfinder.notifiers.formatting import Entry, digest_message, group_by_route, instant_alert_message
@@ -125,6 +125,8 @@ def run_scan(
 
     stats = store.route_stats(now, config.detection.history_days)
     deals = detect(kept, stats, config.detection, store.best_alerted_price)
+    for deal in deals:
+        deal.preferred_length = is_preferred_length(deal.offer, config)
     result.deals_found = len(deals)
 
     urls: dict[str, str | None] = {}

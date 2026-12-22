@@ -81,4 +81,5 @@ def reprice(deal: Deal, new_price_pp: float, det: Detection) -> Deal | None:
     if redone is not None:
         redone.offer = deal.offer  # keep the original cached price alongside the verified one
         redone.verification = deal.verification
+        redone.preferred_length = deal.preferred_length
     return redone
