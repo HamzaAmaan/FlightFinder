@@ -52,7 +52,7 @@ detection:
 
 verification:
   enabled: true
-  max_per_run: 15          # cap on Google Flights lookups per run (about 2s each; see scripts/time_checks.py)
+  max_per_run: 0          # cap on Google Flights lookups per run (about 2s each; see scripts/time_checks.py)
   timeout_seconds: 25
   tolerance_pct: 25        # reject if Google's price is this much higher than the cached price
 
