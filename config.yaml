@@ -7,11 +7,11 @@ travellers: 2
 # BHX = Birmingham, MAN = Manchester, London = LHR LGW STN LTN LCY SEN
 origins: [BHX, MAN, LHR, LGW, STN, LTN, LCY, SEN]
 
+# Codes: 3 letters = airport or city (HND, LON), 2 letters = country (JP, GB).
+# Airport rules beat country rules, e.g. include: [HND] with exclude: [JP] keeps only Haneda.
 destinations:
-  include: []            # empty = anywhere. Otherwise only these IATA codes.
-  exclude: []            # IATA codes to skip, e.g. [DUB]
-  include_countries: []  # ISO country codes, e.g. [ES, PT, IT]. Empty = any.
-  exclude_countries: [GB]  # skip domestic flights
+  include: []            # empty = anywhere. Otherwise only these, e.g. [JP, KR, CMB]
+  exclude: [GB]          # skip these. GB = no domestic flights. e.g. [GB, DUB]
 
 trip:
   months_ahead: 9        # search departures up to this many months out
@@ -20,7 +20,8 @@ trip:
   # Per destination or route trip length, replacing min/max_nights there. Value is
   # "PREFERRED,MIN-MAX" in nights ("5-8" or "6" also work). Preferred-length trips are listed
   # first and marked ★. Overridden by the ROUTE_NIGHTS GitHub variable when that is set.
-  route_nights: {}         # e.g. {CMB: "6,5-8", PKR: "14,13-16", MAN-BKK: "10-12"}
+  # Keys: DST, ORG-DST, CC (country) or ORG-CC. Most specific wins: MAN-CMB, CMB, MAN-LK, LK.
+  route_nights: {}         # e.g. {CMB: "6,5-8", LK: "10,8-14", MAN-BKK: "10-12"}
 
 preferences:
   cabin: economy         # economy | premium-economy | business | first
@@ -35,7 +36,7 @@ detection:
   history_days: 60         # how much history feeds the median
   ceiling_pp: 50           # also flag any fare at or below this price per person (null to disable)
   instant_ceiling_pp: 25   # email immediately at or below this price per person (null to disable)
-  route_ceilings: {}       # overrides, e.g. {"JFK": 250, "MAN-BKK": 300} (price per person)
+  route_ceilings: {}       # price pp per DST, ORG-DST, CC or ORG-CC, e.g. {JFK: 250, JP: 400, MAN-BKK: 300}
   realert_drop: 10         # re-send the same trip only if price falls by this much per person
 
 verification:

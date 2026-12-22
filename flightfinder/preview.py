@@ -56,7 +56,7 @@ def _deal(sample: tuple, config: Config, today: date) -> Deal | None:
         origin, dest, depart, depart + timedelta(days=nights), float(price), config.preferences.currency,
         transfers=stops, return_transfers=stops, airline=airline,
         link=f"https://www.aviasales.com/search/{origin}{depart:%d%m}{dest}{depart + timedelta(days=nights):%d%m}1",
-        origin_airport=origin, destination_airport=dest,
+        origin_airport=origin, destination_airport=dest, destination_country=PLACES.country(dest),
     )
     det = config.detection
     stats = RouteStats(float(usual), max(det.min_samples, 20)) if usual else None

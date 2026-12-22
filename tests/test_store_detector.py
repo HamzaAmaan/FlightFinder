@@ -100,3 +100,24 @@ def test_reprice_keeps_cached_price_and_rescores():
     assert redone.cached_price_pp == 40 and redone.google_price_pp == 45 and redone.price_pp == 45
     assert round(redone.saving_pct) == 55
     assert reprice(deal, 90, DET) is None
+
+
+def test_route_ceilings_by_country():
+    det = Detection(ceiling_pp=50, instant_ceiling_pp=None,
+                    route_ceilings={"JP": 400, "MAN-JP": 350, "HND": 300, "MAN-HND": 250})
+    from dataclasses import replace
+
+    def ceiling(origin, dest, country):
+        from flightfinder.detector import ceiling_for
+        return ceiling_for(replace(make_offer(origin=origin, dest=dest), destination_country=country), det)
+
+    assert ceiling("MAN", "HND", "JP") == 250   # ORG-DST
+    assert ceiling("BHX", "HND", "JP") == 300   # DST
+    assert ceiling("MAN", "KIX", "JP") == 350   # ORG-CC
+    assert ceiling("BHX", "KIX", "JP") == 400   # CC
+    assert ceiling("BHX", "KIX", None) == 50    # country unknown: general ceiling
+    def kix(origin):
+        return replace(make_offer(origin=origin, dest="KIX", price=380), destination_country="JP")
+
+    assert evaluate(kix("BHX"), None, det)  # under the JP ceiling of 400
+    assert evaluate(kix("MAN"), None, det) is None  # over the MAN-JP ceiling of 350

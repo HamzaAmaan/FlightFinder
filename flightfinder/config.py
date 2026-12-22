@@ -11,7 +11,22 @@ from zoneinfo import ZoneInfo
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-IATA_RE = re.compile(r"^[A-Z]{3}$")
+IATA_RE = re.compile(r"^[A-Z]{3}$")  # airport or city code, e.g. HND, LON
+COUNTRY_RE = re.compile(r"^[A-Z]{2}$")  # ISO 3166-1 alpha-2 country code, e.g. JP, GB
+# Route-setting keys: DST, ORG-DST, CC or ORG-CC (DST/ORG 3 letters, CC 2 letters).
+ROUTE_KEY_RE = re.compile(r"^(?:[A-Z]{3}(?:-(?:[A-Z]{3}|[A-Z]{2}))?|[A-Z]{2})$")
+
+
+def is_country(code: str) -> bool:
+    return bool(COUNTRY_RE.match(code))
+
+
+def route_keys(origin: str, destinations: list[str], country: str | None) -> list[str]:
+    """Keys to look up for a trip, most specific first: ORG-DST, DST, ORG-CC, CC."""
+    keys = [f"{origin}-{d}" for d in destinations] + list(destinations)
+    if country:
+        keys += [f"{origin}-{country}", country]
+    return keys
 
 
 class ConfigError(Exception):
@@ -27,10 +42,13 @@ def _upper_list(values: list[str]) -> list[str]:
 
 
 class Destinations(_Base):
-    include: list[str] = Field(default_factory=list)
-    exclude: list[str] = Field(default_factory=list)
+    """Which destinations to scan. Codes: 3 letters = airport/city, 2 letters = country."""
+
+    include: list[str] = Field(default_factory=list)  # empty = anywhere
+    exclude: list[str] = Field(default_factory=lambda: ["GB"])
+    # Older settings, still accepted: merged into include / exclude.
     include_countries: list[str] = Field(default_factory=list)
-    exclude_countries: list[str] = Field(default_factory=lambda: ["GB"])
+    exclude_countries: list[str] = Field(default_factory=list)
 
     @field_validator("include", "exclude", "include_countries", "exclude_countries")
     @classmethod
@@ -39,19 +57,57 @@ class Destinations(_Base):
 
     @field_validator("include", "exclude")
     @classmethod
-    def _iata(cls, v: list[str]) -> list[str]:
+    def _codes(cls, v: list[str]) -> list[str]:
         for code in v:
-            if not IATA_RE.match(code):
-                raise ValueError(f"'{code}' is not a 3-letter IATA code")
+            if not (IATA_RE.match(code) or COUNTRY_RE.match(code)):
+                raise ValueError(
+                    f"'{code}' must be a 3-letter airport/city code (e.g. HND) or a 2-letter country code (e.g. JP)"
+                )
         return v
+
+    @field_validator("include_countries", "exclude_countries")
+    @classmethod
+    def _countries(cls, v: list[str]) -> list[str]:
+        for code in v:
+            if not COUNTRY_RE.match(code):
+                raise ValueError(f"'{code}' is not a 2-letter country code")
+        return v
+
+    @model_validator(mode="after")
+    def _merge_legacy(self) -> Destinations:
+        self.include = list(dict.fromkeys(self.include + self.include_countries))
+        self.exclude = list(dict.fromkeys(self.exclude + self.exclude_countries))
+        self.include_countries, self.exclude_countries = [], []
+        return self
+
+    @staticmethod
+    def _split(codes: list[str]) -> tuple[set[str], set[str]]:
+        return {c for c in codes if not is_country(c)}, {c for c in codes if is_country(c)}
+
+    def allows(self, codes: list[str], country: str | None) -> bool:
+        """Airport/city rules beat country rules; an exclude beats an include at the same level."""
+        inc_air, inc_cty = self._split(self.include)
+        exc_air, exc_cty = self._split(self.exclude)
+        here = set(codes)
+        if here & exc_air:
+            return False
+        if here & inc_air:
+            return True  # e.g. include HND even though JP is excluded
+        if country and country in exc_cty:
+            return False
+        if self.include:
+            return country is not None and country in inc_cty
+        return True
 
 
 def _route_key(key: str) -> str:
-    """Normalise and validate a 'DST' or 'ORG-DST' key."""
+    """Normalise and validate a DST, ORG-DST, CC or ORG-CC key."""
     k = key.strip().upper()
-    parts = k.split("-")
-    if not (1 <= len(parts) <= 2 and all(IATA_RE.match(p) for p in parts)):
-        raise ValueError(f"'{key}' must be 'DST' or 'ORG-DST' (3-letter IATA codes)")
+    if not ROUTE_KEY_RE.match(k):
+        raise ValueError(
+            f"'{key}' must be DST, ORG-DST, CC or ORG-CC "
+            "(3-letter airport/city codes, 2-letter country codes), e.g. CMB, MAN-CMB, LK, MAN-LK"
+        )
     return k
 
 
@@ -126,13 +182,10 @@ class Trip(_Base):
             raise ValueError("min_nights must be <= max_nights")
         return self
 
-    def nights_for(self, origin: str, destinations: list[str]) -> NightRange:
-        """Range for a trip: route key first, then destination key, else the global range."""
-        for dest in destinations:
-            if (r := self.route_nights.get(f"{origin}-{dest}")) is not None:
-                return r
-        for dest in destinations:
-            if (r := self.route_nights.get(dest)) is not None:
+    def nights_for(self, origin: str, destinations: list[str], country: str | None = None) -> NightRange:
+        """Most specific match (ORG-DST, DST, ORG-CC, CC), else the global range."""
+        for key in route_keys(origin, destinations, country):
+            if (r := self.route_nights.get(key)) is not None:
                 return r
         return NightRange(min=self.min_nights, max=self.max_nights)
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import calendar
+from dataclasses import replace
 from datetime import date
 
 from flightfinder.config import Config
@@ -15,45 +16,45 @@ def add_months(d: date, months: int) -> date:
     return date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
 
 
-def _dest_codes(offer: Offer) -> list[str]:
-    """Destination codes to match settings against: the city/airport code, then the airport."""
-    codes = [offer.destination]
-    if offer.destination_airport and offer.destination_airport != offer.destination:
-        codes.append(offer.destination_airport)
-    return codes
+def with_country(offer: Offer, places: Places) -> Offer:
+    """Fill in the destination's 2-letter country code from the place data, when known."""
+    if offer.destination_country:
+        return offer
+    country = next((c for c in (places.country(x) for x in offer.dest_codes) if c), None)
+    return replace(offer, destination_country=country) if country else offer
+
+
+def nights_range(offer: Offer, config: Config):
+    return config.trip.nights_for(offer.origin, offer.dest_codes, offer.destination_country)
 
 
 def is_preferred_length(offer: Offer, config: Config) -> bool:
     """True when the trip matches the preferred nights set in trip.route_nights."""
-    preferred = config.trip.nights_for(offer.origin, _dest_codes(offer)).preferred
+    preferred = nights_range(offer, config).preferred
     return preferred is not None and offer.nights == preferred
 
 
-def keep(offer: Offer, config: Config, places: Places, today: date) -> bool:
+def keep(offer: Offer, config: Config, today: date) -> bool:
+    """`offer` should already have its country (see with_country) for country rules to apply."""
     if offer.depart_date <= today or offer.depart_date > add_months(today, config.trip.months_ahead):
         return False
-    nights = config.trip.nights_for(offer.origin, _dest_codes(offer))
+    nights = nights_range(offer, config)
     if not (nights.min <= offer.nights <= nights.max):
         return False
     stops = config.preferences.max_stops
     for t in (offer.transfers, offer.return_transfers):
         if t is not None and t > stops:
             return False
-    d = config.destinations
-    dest_codes = {offer.destination, offer.destination_airport or offer.destination}
     if offer.destination in config.origins or offer.destination == offer.origin:
         return False
-    if d.include and not dest_codes & set(d.include):
-        return False
-    if dest_codes & set(d.exclude):
-        return False
-    country = places.country(offer.destination)
-    if d.include_countries and country not in d.include_countries:
-        return False
-    if country and country in d.exclude_countries:
-        return False
-    return True
+    return config.destinations.allows(offer.dest_codes, offer.destination_country)
 
 
 def apply_filters(offers: list[Offer], config: Config, places: Places, today: date) -> list[Offer]:
-    return [o for o in offers if keep(o, config, places, today)]
+    """Kept offers, each with destination_country filled in where known."""
+    out = []
+    for o in offers:
+        o = with_country(o, places)
+        if keep(o, config, today):
+            out.append(o)
+    return out

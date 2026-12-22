@@ -87,13 +87,72 @@ def test_destinations_come_from_yaml_when_vars_unset_or_blank(tmp_path, no_overr
 
 
 def test_destination_vars_replace_yaml_lists(tmp_path, no_overrides):
-    p = _write(tmp_path, {"destinations": {"include": ["MAD"], "exclude": ["DUB"], "exclude_countries": ["GB"]}})
-    no_overrides.setenv("DESTINATIONS_INCLUDE", "bcn, lis ROM")
+    p = _write(tmp_path, {"destinations": {"include": ["MAD"], "exclude": ["DUB", "GB"]}})
+    no_overrides.setenv("DESTINATIONS_INCLUDE", "bcn, lis ROM jp")
     c = load_config(p)
-    assert c.destinations.include == ["BCN", "LIS", "ROM"] and c.destinations.exclude == ["DUB"]
+    assert c.destinations.include == ["BCN", "LIS", "ROM", "JP"] and c.destinations.exclude == ["DUB", "GB"]
     no_overrides.setenv("DESTINATIONS_EXCLUDE", "AMS")
     c = load_config(p)
-    assert c.destinations.exclude == ["AMS"] and c.destinations.exclude_countries == ["GB"]
+    assert c.destinations.exclude == ["AMS"]  # replaces the whole list, including GB
+
+
+def test_legacy_country_lists_merge_into_include_exclude(tmp_path, no_overrides):
+    p = _write(tmp_path, {"destinations": {"include": ["HND"], "include_countries": ["kr"],
+                                           "exclude": [], "exclude_countries": ["GB", "JP"]}})
+    d = load_config(p).destinations
+    assert d.include == ["HND", "KR"] and d.exclude == ["GB", "JP"]
+    with pytest.raises(ConfigError):
+        load_config(_write(tmp_path, {"destinations": {"exclude_countries": ["GBR"]}}))
+
+
+@pytest.mark.parametrize("bad", ["G", "GBRX", "G1", "M-AD"])
+def test_destination_codes_must_be_2_or_3_letters(tmp_path, no_overrides, bad):
+    with pytest.raises(ConfigError, match="2-letter country code"):
+        load_config(_write(tmp_path, {"destinations": {"include": [bad]}}))
+
+
+def test_default_excludes_gb():
+    assert Config().destinations.exclude == ["GB"]
+
+
+@pytest.mark.parametrize(
+    "include, exclude, cases",
+    [
+        # anywhere except Japan
+        ([], ["JP"], {("HND", "JP"): False, ("NRT", "JP"): False, ("MAD", "ES"): True}),
+        # only Japan, minus Narita
+        (["JP"], ["NRT"], {("HND", "JP"): True, ("NRT", "JP"): False, ("MAD", "ES"): False}),
+        # Korea plus Haneda, Japan otherwise excluded (airport include beats country exclude)
+        (["KR", "HND"], ["JP"], {("HND", "JP"): True, ("NRT", "JP"): False, ("ICN", "KR"): True}),
+        # airport exclude beats airport include
+        (["HND"], ["HND"], {("HND", "JP"): False}),
+        # unknown country: country include can't match, country exclude can't apply
+        (["JP"], [], {("XXX", None): False}),
+        ([], ["JP"], {("XXX", None): True}),
+    ],
+)
+def test_destinations_allows(include, exclude, cases):
+    from flightfinder.config import Destinations
+
+    d = Destinations(include=include, exclude=exclude)
+    for (code, country), expected in cases.items():
+        assert d.allows([code], country) is expected, (include, exclude, code)
+
+
+def test_route_keys_accept_countries_and_order():
+    from flightfinder.config import route_keys
+
+    t = Trip(route_nights={"lk": "6,5-8", "MAN-LK": "9-11", "CMB": "10-12", "MAN-CMB": "13-15"})
+    assert set(t.route_nights) == {"LK", "MAN-LK", "CMB", "MAN-CMB"}
+    assert t.nights_for("MAN", ["CMB"], "LK").min == 13      # ORG-DST
+    assert t.nights_for("BHX", ["CMB"], "LK").min == 10      # DST
+    assert t.nights_for("MAN", ["KDY"], "LK").min == 9       # ORG-CC
+    assert t.nights_for("BHX", ["KDY"], "LK").min == 5       # CC
+    assert t.nights_for("BHX", ["KDY"], None).min == 3       # unknown country: global
+    assert route_keys("MAN", ["TYO", "HND"], "JP") == ["MAN-TYO", "MAN-HND", "TYO", "HND", "MAN-JP", "JP"]
+    for bad in ("LK-CMB", "GB-JP", "GBR-", "J"):
+        with pytest.raises(ValueError):
+            Trip(route_nights={bad: "5-8"})
 
 
 def test_destination_vars_work_without_destinations_block(tmp_path, no_overrides):
@@ -103,7 +162,7 @@ def test_destination_vars_work_without_destinations_block(tmp_path, no_overrides
 
 def test_invalid_destination_var_is_rejected(tmp_path, no_overrides):
     no_overrides.setenv("DESTINATIONS_INCLUDE", "MAD,Madrid")
-    with pytest.raises(ConfigError, match="IATA"):
+    with pytest.raises(ConfigError, match="airport/city code"):
         load_config(_write(tmp_path, {}))
 
 

@@ -126,8 +126,7 @@ hourly `data` branch push counts as activity in any case.
 | --- | --- | --- |
 | `travellers` | 2 | People travelling. Totals are `price x travellers`. |
 | `origins` | BHX, MAN, LHR, LGW, STN, LTN, LCY, SEN | Airports to fly from. |
-| `destinations.include` / `exclude` | empty | Airport/city IATA codes. Empty include = anywhere. |
-| `destinations.include_countries` / `exclude_countries` | `[]` / `[GB]` | ISO country codes. |
+| `destinations.include` / `exclude` | `[]` / `[GB]` | Destinations to scan or skip. See [Destination and country codes](#destination-and-country-codes). Empty include = anywhere. |
 | `trip.months_ahead` | 9 | How far ahead to search (1-11). |
 | `trip.min_nights` / `max_nights` | 3 / 14 | Trip length in nights, for destinations not in `route_nights`. |
 | `trip.route_nights` | `{}` | Trip length per destination or route. See [Trip length per destination](#trip-length-per-destination-route_nights). |
@@ -137,7 +136,7 @@ hourly `data` branch push counts as activity in any case.
 | `detection.min_samples` | 10 | History needed per route for the % rule. |
 | `detection.ceiling_pp` | 50 | Also flag any fare at or under this price per person. |
 | `detection.instant_ceiling_pp` | 25 | Email immediately at or under this price per person. |
-| `detection.route_ceilings` | `{}` | Per-route overrides, e.g. `{"JFK": 250, "MAN-BKK": 300}`. |
+| `detection.route_ceilings` | `{}` | Price per person ceilings per destination, route or country, e.g. `{JFK: 250, JP: 400, MAN-BKK: 300}`. Keys work like `route_nights` keys (see [Destination and country codes](#destination-and-country-codes)). |
 | `detection.realert_drop` | 10 | Re-send the same trip only if it falls by this much per person. |
 | `verification.*` | on, 8 per run | Google Flights check settings. |
 | `email.max_options_per_route` | 10 | Deals to the same destination (any of your airports) are grouped under one heading, with a dates/price summary and then full details. Shows at most this many options per destination. |
@@ -151,18 +150,67 @@ Secrets and variables > Actions > **Variables**:
 
 | Variable | Example | Replaces |
 | --- | --- | --- |
-| `DESTINATIONS_INCLUDE` | `MAD,BCN,LIS,ROM` | `destinations.include` (only these destinations) |
-| `DESTINATIONS_EXCLUDE` | `DUB,AMS` | `destinations.exclude` |
-| `ROUTE_CEILINGS` | `JFK=250,MAN-BKK=300` | `detection.route_ceilings` (the whole mapping) |
+| `DESTINATIONS_INCLUDE` | `JP,KR,CMB` | `destinations.include` (only these destinations) |
+| `DESTINATIONS_EXCLUDE` | `GB,DUB` | `destinations.exclude`. Include `GB` to keep skipping domestic flights. |
+| `ROUTE_CEILINGS` | `JFK=250,JP=400,MAN-BKK=300` | `detection.route_ceilings` (the whole mapping) |
 | `ROUTE_NIGHTS` | `CMB=6,5-8;PKR=14,13-16` | `trip.route_nights` (the whole mapping) |
 
-Use comma-separated IATA airport or city codes. For `ROUTE_CEILINGS`, each item is
-`DESTINATION=PRICE` or `ORIGIN-DESTINATION=PRICE`, with the price per person in your currency.
+Use comma-separated codes: 3 letters for an airport or city, 2 letters for a country. For
+`ROUTE_CEILINGS`, each item is `KEY=PRICE` (key as in the table below), with the price per person
+in your currency.
 For `ROUTE_NIGHTS`, separate routes with `;` and give `PREFERRED,MIN-MAX` nights (see below).
 A variable that is set replaces that setting from
 `config.yaml`. One that is unset or empty leaves `config.yaml` in charge. Changes apply on the next
 run, with no commit needed. Invalid codes fail the run with a clear error. The same names work in
 `.env` locally, and `python -m flightfinder check-config` shows which overrides are active.
+
+### Destination and country codes
+Destination lists and route keys use two kinds of code:
+- **3 letters: an airport or city** (IATA code), e.g. `HND` (Tokyo Haneda), `TYO` (all Tokyo
+  airports), `CMB`. Look codes up with [IATA's airport code search](https://www.iata.org/en/publications/directories/code-search/).
+- **2 letters: a country** (ISO 3166-1 alpha-2), e.g. `JP` (Japan), `GB` (United Kingdom), `LK`
+  (Sri Lanka). Look codes up in the [IBAN.com country code list](https://www.iban.com/country-codes)
+  (the "Alpha-2 code" column). Note it's `GB`, not `UK`, and `JP`, not `JPN`.
+
+**How codes are checked.** FlightFinder only checks a code's format (3 letters, or 2 letters). It
+doesn't check that the code exists, so a typo such as `JX` is accepted and simply matches nothing.
+Matching uses the Travelpayouts reference data, the same files `flightfinder/places.py` downloads.
+If a code doesn't seem to work, check that it appears there:
+- Airports: [airports.json](https://api.travelpayouts.com/data/en/airports.json) (`code` and `country_code`)
+- Cities: [cities.json](https://api.travelpayouts.com/data/en/cities.json) (`code` and `country_code`)
+- Countries: [countries.json](https://api.travelpayouts.com/data/en/countries.json) (`code`)
+
+**`destinations.include` / `exclude`** (or `DESTINATIONS_INCLUDE` / `DESTINATIONS_EXCLUDE`) can mix
+both types. Airport/city rules beat country rules. At the same level, exclude beats include.
+
+| include | exclude | Result |
+| --- | --- | --- |
+| *(empty)* | `GB` | Anywhere except the UK (the default) |
+| `JP,KR` | | Only Japan and South Korea |
+| `JP` | `NRT` | Japan, except Narita |
+| `HND` | `JP` | Only Haneda. The airport include beats the country exclude. |
+| `KR,HND` | `JP` | South Korea plus Haneda, and no other Japanese airports |
+| *(empty)* | `JP` | Anywhere except Japan |
+
+`include` lists only what to scan. Once it has any entry, nothing else is scanned.
+
+**Keys for `route_nights` and `route_ceilings`** (and `ROUTE_NIGHTS` / `ROUTE_CEILINGS`). The most
+specific match wins:
+
+| Order | Key | Applies to |
+| --- | --- | --- |
+| 1 | `MAN-CMB` | That origin to that airport/city |
+| 2 | `CMB` | Any of your origins to that airport/city |
+| 3 | `MAN-LK` | That origin to anywhere in that country |
+| 4 | `LK` | Any of your origins to anywhere in that country |
+| 5 | | The global setting (`min_nights`/`max_nights`, or `ceiling_pp`) |
+
+Origins are always airport codes (`STN`, not `LON`). Keys are case-insensitive.
+
+A destination's country comes from the airport and city reference data, which is downloaded and
+cached for 30 days. If it can't be found, country rules don't apply to that trip. A country
+`include` won't match it, a country `exclude` won't block it, and it uses the global nights and
+ceiling.
 
 ### Trip length per destination (`route_nights`)
 Sets the allowed trip length, in nights, for specific destinations or routes. It can also set a
@@ -185,14 +233,12 @@ so a Monday to Saturday trip is 5 nights.
 
 **Keys.**
 
-| Key | Applies to |
-| --- | --- |
-| `CMB` | Any of your origins to that destination. City or airport codes both work, e.g. `BKK`. |
-| `MAN-CMB` | Only that origin to that destination. Use the origin airport code (`STN`, not `LON`). |
+Keys are the same as for `route_ceilings`. See [Destination and country codes](#destination-and-country-codes).
 
-Keys are case-insensitive. If both a route key and a destination key match a trip, the route key
-wins. For example, with `{CMB: "6,5-8", MAN-CMB: "10-12"}`, Manchester to Colombo uses 10 to 12
-nights and every other airport to Colombo uses 5 to 8.
+For example, with `{LK: "10,8-14", CMB: "6,5-8", MAN-CMB: "10-12"}`:
+- Manchester to Colombo uses 10 to 12 nights.
+- Every other airport to Colombo uses 5 to 8.
+- Anywhere else in Sri Lanka uses 8 to 14.
 
 **In `config.yaml`:**
 ```yaml
@@ -201,6 +247,7 @@ trip:
   max_nights: 14
   route_nights:
     CMB: "6,5-8"        # Colombo: 5-8 nights, prefer 6
+    JP: "10,7-14"       # anywhere in Japan: 7-14 nights, prefer 10
     PKR: "14,13-16"     # Pokhara: 13-16 nights (beyond the global 14), prefer 14
     MAN-BKK: "10-12"    # Manchester to Bangkok only: 10-12 nights, no preference
     DXB: 4              # Dubai: exactly 4 nights
@@ -209,7 +256,7 @@ trip:
 **As a GitHub variable** (`ROUTE_NIGHTS`): separate routes with `;` and use `=` (or `:`) between
 key and value. A trailing `;` is fine.
 ```
-CMB=6,5-8;PKR=14,13-16;MAN-BKK=10-12;DXB=4
+CMB=6,5-8;JP=10,7-14;PKR=14,13-16;MAN-BKK=10-12;DXB=4
 ```
 When the variable is set (not empty), it replaces the whole `route_nights` mapping from
 `config.yaml` instead of merging with it. Leave it empty to use `config.yaml`.
@@ -226,7 +273,7 @@ When the variable is set (not empty), it replaces the whole `route_nights` mappi
   - a range that runs backwards (`8-5`)
   - two single numbers (`6,7`)
   - zero nights (`0-3`)
-  - a key that isn't `DST` or `ORG-DST` IATA codes (`COLOMBO`)
+  - a key that isn't `DST`, `ORG-DST`, `CC` or `ORG-CC` (`COLOMBO`, `LK-CMB`)
 
   `python -m flightfinder check-config` shows the resolved ranges.
 

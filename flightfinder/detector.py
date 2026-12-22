@@ -4,14 +4,15 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 
-from flightfinder.config import Detection
+from flightfinder.config import Detection, route_keys
 from flightfinder.models import Deal, Offer
 from flightfinder.store import RouteStats
 
 
 def ceiling_for(offer: Offer, det: Detection) -> float | None:
+    """Most specific route ceiling (ORG-DST, DST, ORG-CC, CC), else the general ceiling."""
     rc = det.route_ceilings
-    for key in (f"{offer.origin}-{offer.destination}", offer.destination):
+    for key in route_keys(offer.origin, offer.dest_codes, offer.destination_country):
         if key in rc:
             return rc[key]
     return det.ceiling_pp

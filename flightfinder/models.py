@@ -22,6 +22,15 @@ class Offer:
     link: str = ""
     origin_airport: str | None = None
     destination_airport: str | None = None
+    destination_country: str | None = None  # 2-letter code, filled in during filtering
+
+    @property
+    def dest_codes(self) -> list[str]:
+        """Destination codes to match settings against: city/airport code, then the airport."""
+        codes = [self.destination]
+        if self.destination_airport and self.destination_airport != self.destination:
+            codes.append(self.destination_airport)
+        return codes
 
     @property
     def nights(self) -> int:
@@ -92,6 +101,7 @@ def deal_to_dict(deal: Deal, google_url: str | None = None) -> dict:
             "link": o.link,
             "origin_airport": o.origin_airport,
             "destination_airport": o.destination_airport,
+            "destination_country": o.destination_country,
         },
         "median_pp": deal.median_pp,
         "saving_pct": deal.saving_pct,

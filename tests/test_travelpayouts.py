@@ -143,3 +143,21 @@ def test_route_nights_filter():
     # DESTINATIONS_INCLUDE wins: a route_nights entry doesn't add a destination
     only_mad = Config(destinations={"include": ["MAD"]}, trip={"route_nights": {"CMB": "6,5-8"}})
     assert apply_filters([make_offer(dest="CMB", nights=6, days_out=30)], only_mad, places, today) == []
+
+
+def test_filters_use_country_codes_and_attach_country():
+    from conftest import make_offer
+
+    places = Places({"HND": ["Tokyo Haneda", "JP"], "NRT": ["Tokyo Narita", "JP"], "ICN": ["Seoul", "KR"],
+                     "CMB": ["Colombo", "LK"]})
+    today = date(2027, 1, 5)
+    offers = [make_offer(dest=d, nights=6, days_out=30) for d in ("HND", "NRT", "ICN", "CMB")]
+    cfg = Config(destinations={"include": [], "exclude": ["JP"]})
+    kept = apply_filters(offers, cfg, places, today)
+    assert {o.destination for o in kept} == {"ICN", "CMB"}
+    assert {o.destination_country for o in kept} == {"KR", "LK"}
+    cfg = Config(destinations={"include": ["KR", "HND"], "exclude": ["JP"]})
+    assert {o.destination for o in apply_filters(offers, cfg, places, today)} == {"ICN", "HND"}
+    # country nights rule
+    cfg = Config(trip={"route_nights": {"LK": "10-12"}})
+    assert {o.destination for o in apply_filters(offers, cfg, places, today)} == {"HND", "NRT", "ICN"}
