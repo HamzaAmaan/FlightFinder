@@ -1,11 +1,11 @@
 # FlightFinder
 
 A free, configurable tool that scans for cheap and mistake-fare flights from Birmingham, Manchester
-and London for 2 travellers (configurable), and emails you through Gmail. It runs on a GitHub
-Actions schedule, so it costs nothing to host.
+and London for 2 travellers (configurable), and emails you through Gmail. It runs on GitHub
+Actions, started every hour by a free cron service, so it costs nothing to host.
 
 ```
-GitHub Actions (hourly)
+cron-job.org (hourly) -> GitHub Actions
   -> Travelpayouts cached fares for every origin and month
   -> filter (dates, nights, stops, destinations)
   -> detect deals: % below the route's median price, and fixed price ceilings
@@ -23,8 +23,9 @@ GitHub Actions (hourly)
   3. [Run it locally first](#3-run-it-locally-first)
      1. [Corporate laptops (Zscaler or other HTTPS inspection)](#31-corporate-laptops-zscaler-or-other-https-inspection)
   4. [Deploy on GitHub Actions](#4-deploy-on-github-actions)
-     1. [Resetting the database](#41-resetting-the-database)
-     2. [Free-minutes budget](#42-free-minutes-budget)
+     1. [Hourly scans with cron-job.org](#41-hourly-scans-with-cron-joborg)
+     2. [Resetting the database](#42-resetting-the-database)
+     3. [Free-minutes budget](#43-free-minutes-budget)
 - [Configuration (`config.yaml`)](#configuration-configyaml)
   - [CI/CD Variables](#cicd-variables)
   - [Destination and country codes](#destination-and-country-codes)
@@ -114,14 +115,74 @@ work network, test email from another network or from a manual GitHub Actions ru
    `TRAVELPAYOUTS_TOKEN`, `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, `ALERT_RECIPIENTS`
    (comma-separated), and optionally `TRAVELPAYOUTS_MARKER`.
    `ALERT_RECIPIENTS` can be a repository **variable** instead of a secret, since it isn't sensitive.
-3. Actions tab > **scan** > Run workflow. Check the log, then wait for the hourly schedule.
+3. Actions tab > **scan** > **Run workflow**. Check the log to make sure the scan works.
+4. Set up the hourly trigger. See [4.1 Hourly scans with cron-job.org](#41-hourly-scans-with-cron-joborg).
+   The workflow has no GitHub schedule of its own, so without this it only runs when you start it.
 
 How it persists data: each run restores `flightfinder.db` from the `data` branch and force-pushes
 it back as a single commit, so the repo doesn't grow. Don't delete that branch unless you want to
-reset history. A failed run emails you (if email is working). GitHub also emails the repo owner
-about failed scheduled runs.
+reset history. A failed run emails you (if email is working). GitHub can also email you about
+failed runs, depending on your GitHub notification settings.
 
-#### 4.1 Resetting the database
+#### 4.1 Hourly scans with cron-job.org
+GitHub's own `schedule:` trigger is unreliable: GitHub delays scheduled runs and drops some
+without warning when it's busy (in testing, only about 3 of 12 hourly runs happened). So the
+workflow has no schedule. Instead, the free service [cron-job.org](https://cron-job.org) calls
+GitHub's "run workflow" API every hour. Runs started that way aren't dropped.
+
+**1. Create a GitHub token** that can only start this workflow:
+1. GitHub > Settings > Developer settings > Personal access tokens > **Fine-grained tokens** >
+   Generate new token.
+2. Name it, e.g. `flightfinder-cron`. Set an expiry and add a calendar reminder to renew it before
+   then.
+3. **Repository access:** Only select repositories > `FlightFinder`.
+4. **Permissions:** Repository permissions > **Actions: Read and write**. Leave everything else
+   at "No access".
+5. Generate, and copy the token (it's shown once).
+
+**2. Create the job on cron-job.org** (free account):
+1. Create cronjob, and give it a title, e.g. `FlightFinder scan`.
+2. **URL:**
+   ```
+   https://api.github.com/repos/HamzaAmaan/FlightFinder/actions/workflows/scan.yml/dispatches
+   ```
+   (Replace `HamzaAmaan/FlightFinder` if your repo has another owner or name.)
+3. **Schedule:** every hour, at minute 17. Avoid :00, the busiest time.
+4. In the job's advanced settings:
+   - **Request method:** `POST`
+   - **Headers:**
+     ```
+     Authorization: Bearer <your token>
+     Accept: application/vnd.github+json
+     X-GitHub-Api-Version: 2022-11-28
+     ```
+   - **Request body:**
+     ```json
+     {"ref":"master","inputs":{"force":"false"}}
+     ```
+     `ref` is your default branch. `force: false` lets `schedule.scan_interval_minutes` skip a
+     scan that comes too soon after the last one.
+5. Save, then use **Test run** (or wait for the next :17). A working call returns HTTP **204** with
+   an empty body, and a new **scan** run appears in the Actions tab marked "Manually run".
+
+**If it doesn't work,** cron-job.org's history shows the HTTP status:
+
+| Status | Meaning |
+| --- | --- |
+| 204 | Working |
+| 401 | Token wrong, expired or revoked |
+| 403 | Token lacks **Actions: Read and write** |
+| 404 | Wrong URL (owner, repo or `scan.yml`), or the token wasn't given access to this repo |
+| 422 | `ref` isn't a branch that has the workflow, or the body isn't valid JSON |
+
+**Security:** the token sits on a third-party site, but it can only run, cancel or re-run this
+repo's workflows. It can't read your secrets or code. If it leaks, the worst case is extra runs
+using your free minutes. Revoke it in GitHub at any time.
+
+**Running a scan by hand** still works: Actions > **scan** > **Run workflow**. Leave **force**
+ticked to scan straight away even if the last scan was recent.
+
+#### 4.2 Resetting the database
 The database holds price history, which alerts were already sent, and deals waiting for the digest
 (see `flightfinder/store.py`). To start from scratch:
 
@@ -138,16 +199,19 @@ If you only want old deals emailed again, you don't need to reset: the monthly r
 After a full reset you'll get alerts again for deals you've already seen, and the "% below usual"
 rule needs a few days of scans to rebuild history. Until then only the price ceilings fire.
 
-#### 4.2 Free-minutes budget
-Private repos get 2,000 free Actions minutes a month. An hourly job is about 720 runs, so each run
-must average under about 2.7 minutes. `schedule.max_runtime_seconds` (default 100) stops scanning
-early to stay inside this. If you're near the limit, scan every 2 hours (edit the cron to
-`17 */2 * * *`) or reduce origins/months. Public repos have unlimited minutes, but your database
-branch and config would be public, so prefer private.
+#### 4.3 Free-minutes budget
+Private repos get 2,000 free Actions minutes a month. Hourly scans are about 720 runs a month.
+GitHub rounds each run **up to the next whole minute**, so runs need to stay at 2 minutes or
+under (720 x 2 = 1,440 minutes). At 3 minutes each (2,160) you'd run out before the month ends.
+Check a run's total time at the top of its page in the Actions tab.
 
-GitHub may delay scheduled runs by several minutes, which is fine for an hourly scan. GitHub
-disables scheduled workflows after 60 days without repository activity on public repos. The
-hourly `data` branch push counts as activity in any case.
+`schedule.max_runtime_seconds` (default 100) stops scanning early to stay inside this. If runs take
+too long:
+- lower `max_runtime_seconds`
+- reduce `origins` or `trip.months_ahead` (fewer Travelpayouts calls)
+- change the cron-job.org schedule to every 2 hours
+Public repos have unlimited minutes, but your config and the database branch would be public, so
+prefer private.
 
 ## Configuration (`config.yaml`)
 
@@ -379,7 +443,7 @@ found is emailed again. That's useful for deals you skipped but might book now.
 
 **How it works:**
 - It happens on the first scan on or after `email.resend_day` (default the 1st), in your
-  `schedule.timezone`. It runs only once per month. If GitHub skips a scan, the next scan that day or
+  `schedule.timezone`. It runs only once per month. If a scan is missed, the next scan that day or
   later does it.
 - Only the "already sent" list is cleared. Price history stays, so the "% below usual" rule keeps
   working, and deals already waiting for the digest stay queued.
@@ -437,10 +501,11 @@ break it at any point. Checks then come back "not verified" and the scan keeps w
 `pip install -U flights` usually picks up the fix. The version is pinned below 0.12 in
 `pyproject.toml` so an update can't break things unexpectedly.
 
-**Changing the schedule:** the cron line in `.github/workflows/scan.yml` controls how often GitHub
-starts a run. `scan_interval_minutes` stops runs from scanning more often than you want. To scan
-every 30 minutes, set the cron to `*/30 * * * *` and `scan_interval_minutes: 30`, but watch the
-minutes budget above.
+**Changing the schedule:** the cron-job.org job controls how often a scan starts (see
+[4.1](#41-hourly-scans-with-cron-joborg)). `scan_interval_minutes` stops scans running more often
+than you want. To scan every 30 minutes, set the cron-job.org job to every 30 minutes and
+`scan_interval_minutes: 30`. That doubles the runs, so it won't fit in the free minutes on a
+private repo (see [4.3](#43-free-minutes-budget)).
 
 **Tuning thresholds:** run `python -m flightfinder stats` to see route medians. Too many alerts:
 raise `min_saving_pct`, lower `ceiling_pp`. Too few: lower `min_saving_pct` to about 30, or raise
@@ -487,6 +552,9 @@ ruff check .
 ```
 
 ## Troubleshooting
+- Scans aren't running every hour: check the cron-job.org job's history for the HTTP status (see the
+  table in [4.1](#41-hourly-scans-with-cron-joborg)). A 401 usually means the token expired. The
+  workflow has no GitHub schedule of its own, so if cron-job.org stops, scans stop.
 - `CERTIFICATE_VERIFY_FAILED`: set `CORPORATE_CA_CERT` (see [3.1 Corporate laptops](#31-corporate-laptops-zscaler-or-other-https-inspection)).
 - `TRAVELPAYOUTS_TOKEN is not set` / `rejected the token`: check the secret or `.env`.
 - Gmail `Username and Password not accepted`: use the 16-character **app password**, not your normal
@@ -506,7 +574,7 @@ ruff check .
   `realert_drop` per person, or on the monthly re-send day (see
   [Monthly re-send](#monthly-re-send-resend_day)). To get everything again now, or to start over
   after changing settings, reset the
-  database. See [4.1 Resetting the database](#41-resetting-the-database). On GitHub that means
+  database. See [4.2 Resetting the database](#42-resetting-the-database). On GitHub that means
   deleting the `data` branch while no scan is running.
 - Getting repeat alerts for deals you've already seen, or the "% below usual" rule never applies:
   the database probably isn't being kept between runs. Check that the "Save database to the data

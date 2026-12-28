@@ -1,9 +1,9 @@
 name: scan
 
+# No GitHub schedule: GitHub drops many scheduled runs. Scans are started by an external cron
+# service (cron-job.org) calling the workflow_dispatch API hourly with force=false, or by hand from
+# the Actions tab (force defaults to true there). See README, "4.1 Hourly scans with cron-job.org".
 on:
-  schedule:
-    # Hourly, offset from the top of the hour (the busiest time for GitHub's scheduler).
-    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       force:
