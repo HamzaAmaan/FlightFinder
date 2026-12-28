@@ -285,14 +285,34 @@ def _render_group(
     return "\n".join(text), html
 
 
+OVERVIEW_BAR = "=" * 40
+
+
+def _overview(groups: list[RouteGroup], places: Places, queued: dict[str, int]) -> tuple[str, str]:
+    """One line per destination, then a horizontal bar. Empty when there's only one destination
+    (the breakdown right below would just repeat it)."""
+    if len(groups) < 2:
+        return "", ""
+    lines = [_group_heading(g, places, len(g.entries) + queued.get(g.destination, 0)) for g in groups]
+    text = "\n".join(lines) + "\n\n" + OVERVIEW_BAR + "\n\n"
+    html = (
+        "<div style='margin:8px 0;font-size:15px;line-height:1.6'>"
+        + "".join(f"<div>{escape(line)}</div>" for line in lines)
+        + "</div><hr style='margin:20px 0;border:0;border-top:2px solid #bbb'>"
+    )
+    return text, html
+
+
 def _messages(groups: list[RouteGroup], travellers: int, places: Places, max_options: int,
               queued: dict[str, int]) -> tuple[str, str]:
+    """Overview of every destination, a bar, then the breakdown for each destination."""
     rendered = [
         _render_group(g, travellers, places, max_options, queued.get(g.destination, 0))
         for g in groups
     ]
-    text = "\n\n" + ("\n\n" + "-" * 40 + "\n\n").join(t for t, _ in rendered)
-    return text, "".join(h for _, h in rendered)
+    overview_text, overview_html = _overview(groups, places, queued)
+    text = "\n\n" + overview_text + ("\n\n" + "-" * 40 + "\n\n").join(t for t, _ in rendered)
+    return text, overview_html + "".join(h for _, h in rendered)
 
 
 def _deals_heading(n: int, k: int, travellers: int) -> str:

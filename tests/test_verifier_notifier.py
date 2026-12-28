@@ -303,3 +303,34 @@ def test_total_shown_before_per_person():
     m = instant_message(deal(36), 2, PLACES, None)
     assert "£72 total for 2  |  £36 per person" in m.text
     assert "<b>£72</b> total for 2 · £36 per person" in m.html
+
+
+def test_overview_lists_every_destination_before_the_breakdown():
+    places = Places({"MAD": ["Madrid", "ES"], "ROM": ["Rome", "IT"], "ATH": ["Athens", "GR"],
+                     "ES": ["Spain", ""], "IT": ["Italy", ""], "GR": ["Greece", ""]})
+    entries = [_deal_to("MAD", 38), _deal_to("MAD", 40, "STN", 40), _deal_to("ROM", 20), _deal_to("ATH", 30)]
+    bar = "=" * 40
+    for m in (instant_alert_message(entries, 2, places), digest_message(entries, 2, places, "Mon 05 Jan")):
+        t = m.text
+        assert t.startswith("4 deals to 3 destinations for 2 traveller(s)")
+        head, rest = t.split(bar)
+        # one overview line per destination, best saving first, with country, flag and option count
+        lines = [ln for ln in head.splitlines() if " - " in ln and "from £" in ln]
+        assert lines == [
+            "Rome (ROM) - Italy 🇮🇹: from £20pp (80% off) · 1 option",
+            "Athens (ATH) - Greece 🇬🇷: from £30pp (70% off) · 1 option",
+            "Madrid (MAD) - Spain 🇪🇸: from £38pp (62% off) · 2 options",
+        ]
+        assert "Details:" not in head and "per person" not in head
+        # the breakdown follows the bar and still has every heading, summary and detail block
+        assert rest.count("\n== ") == 3 and rest.count("Details:") == 3 and "• " in rest
+        assert "<hr" in m.html and m.html.index("<hr") < m.html.index("<h2")
+        assert "Rome (ROM) - Italy 🇮🇹: from £20pp (80% off) · 1 option</div>" in m.html
+
+
+def test_overview_skipped_for_a_single_destination_and_counts_held_back_options():
+    one = digest_message([_deal_to("MAD", 38), _deal_to("MAD", 40, "STN", 40)], 2, PLACES, "x")
+    assert "=" * 40 not in one.text and "<hr" not in one.html
+    many = [_deal_to("MAD", 38 + i, "STN", 30 + i) for i in range(3)] + [_deal_to("ROM", 20)]
+    m = instant_alert_message(many, 2, Places({"MAD": ["Madrid", "ES"], "ROM": ["Rome", "IT"]}), {"MAD": 2})
+    assert "Madrid (MAD) - ES 🇪🇸: from £38pp (62% off) · 5 options" in m.text.split("=" * 40)[0]
